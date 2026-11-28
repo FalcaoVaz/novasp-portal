@@ -34,6 +34,12 @@ function _initAppTela(){
   if (tAvl) tAvl.classList.toggle('off', false);   // Avaliação: todo usuário logado, inclusive representantes do fórum (01/10/2026)
   const tCob = document.getElementById('t-cob');   // Cobrança: financeiro, jurídico e administrativo (25/11/2026)
   if (tCob) tCob.classList.toggle('off', !(typeof podeAcessarCobranca === 'function' && podeAcessarCobranca()));
+  const tFin = document.getElementById('t-fin');   // Financeiro: admin, Nogueira e o time dele (28/11/2026)
+  if (tFin) tFin.classList.toggle('off', !(typeof podeAcessarFinanceiro === 'function' && podeAcessarFinanceiro()));
+  if (typeof verificarAcessoFinanceiro === 'function') verificarAcessoFinanceiro().then(ok => {
+    if (tFin) tFin.classList.toggle('off', !ok);
+    if (document.getElementById('pgrid')) renderHome();
+  });
   const tAcv = document.getElementById('t-acv');
   if (tAcv) tAcv.classList.toggle('off', !(typeof podeAcessarAcervo === 'function' && podeAcessarAcervo()));
   if (typeof verificarAcessoAcervo === 'function') verificarAcessoAcervo().then(ok => {
@@ -107,6 +113,7 @@ function renderHome(){
     {id:'reg',tone:'slate',  ic:'book',     ti:'Regras e Processos', ds:'Diretrizes padronizadas de Vendas, Locação, Financeiro e RH.',                      ac:!ehRepPuro,                 mod:'regras'},
     {id:'vnd',tone:'blue',   ic:'briefcase',ti:'Gestão de Vendas',   ds:'Seleção de imóveis, presença em atividades, cotas de anúncios e agenda do fotógrafo.', ac:(typeof podeAcessarVendas==='function') && (podeAcessarVendas() || (typeof ehParticipantePiloto==='function' && ehParticipantePiloto())), mod:'vendas'},
     {id:'avl',tone:'emerald',ic:'target',   ti:'Avaliação de Imóveis', ds:'Avaliação por endereço em minutos: mercado, ITBI, zoneamento, potencial de incorporação e dossiê em PDF.', ac:true, mod:'avaliacao'},
+    {id:'fin',tone:'emerald',ic:'dollar',   ti:'Financeiro',         ds:'Imoview em uma tela: conferência antes da remessa, controles de repasse e cadastro, e ficha completa do contrato.', ac:(typeof podeAcessarFinanceiro==='function') && podeAcessarFinanceiro(), mod:'financeiro'},
     {id:'cob',tone:'amber',  ic:'dollar',   ti:'Cobrança',           ds:'Locatários inadimplentes em tempo real (Imoview), com o responsável pela cobrança: extrajudicial, judicial ou seguro fiança.', ac:(typeof podeAcessarCobranca==='function') && podeAcessarCobranca(), mod:'cobranca'},
     {id:'acv',tone:'slate',  ic:'archive',  ti:'Acervo',             ds:'Histórico dos sistemas antigos, só consulta: Nido (vendas e locação até 2026) e Guess (locação).', ac:(typeof podeAcessarAcervo==='function') && podeAcessarAcervo() && !ehRepPuro, mod:'acervo'}
   ];
@@ -161,9 +168,10 @@ function setMod(mod){
   if(mod==='vendas'&&typeof podeAcessarVendas==='function'&&!podeAcessarVendas()&&!soPreanalise)return;
   if(mod==='acervo'&&typeof podeAcessarAcervo==='function'&&!podeAcessarAcervo())return;
   if(mod==='cobranca'&&!(typeof podeAcessarCobranca==='function'&&podeAcessarCobranca()))return;
+  if(mod==='financeiro'&&!(typeof podeAcessarFinanceiro==='function'&&podeAcessarFinanceiro()))return;
   // regras: liberado para todos os usuarios autenticados
-  const modAbreviada = {juridico:'jur', interno:'int', calendar:'cal', gestao:'ges', regras:'reg', vendas:'vnd', acervo:'acv', avaliacao:'avl', cobranca:'cob'}[mod] || mod;
-  ['jur','int','cal','ges','reg','vnd','acv','avl'].forEach(k=>{
+  const modAbreviada = {juridico:'jur', interno:'int', calendar:'cal', gestao:'ges', regras:'reg', vendas:'vnd', acervo:'acv', avaliacao:'avl', cobranca:'cob', financeiro:'fin'}[mod] || mod;
+  ['jur','int','cal','ges','reg','vnd','acv','avl','cob','fin'].forEach(k=>{
     const el = document.getElementById('t-'+k);
     if(el) el.classList.remove('active');
   });
@@ -199,6 +207,9 @@ function goTo(pg){
   document.getElementById('tbt').textContent=TITLES[pg]||pg;
   if(pg==='manutencao')loadMan();
   if(pg==='inadimplentes' && window.Cobranca) Cobranca.abrir();   // cobrança (25/11/2026)
+  if(pg==='fin-painel' && window.Financeiro) Financeiro.painel();   // financeiro (28/11/2026)
+  if(pg==='fin-conferencia' && window.Financeiro) Financeiro.conferencia();
+  if(pg==='fin-ficha' && window.Financeiro) Financeiro.fichaPagina();
   if(pg==='entrega' && window.EntregaChaves) EntregaChaves.abrir();   // entrega de chaves no banco (23/11/2026)
   if(pg==='requisicoes'){ _reqModoFixo=null; loadReq(); }
   if(pg==='req-ti'){      _reqModoFixo='ti';      loadReq(); }

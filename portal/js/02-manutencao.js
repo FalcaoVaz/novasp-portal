@@ -499,6 +499,12 @@ const MENUS={
     {ic:'clipboard', lb:'Cotas de parecer',     pg:'aval-cotas', soAdmin:true}
   ],
   // Acervo — histórico dos sistemas antigos, só consulta (gerentes). Acesso real = banco (guess_acesso).
+  // Financeiro (28/11/2026): financeiro_pode() = admin, Nogueira e o time dele na Gestão
+  financeiro:[
+    {ic:'dollar',    lb:'Painel',               pg:'fin-painel'},
+    {ic:'clipboard', lb:'Conferência',          pg:'fin-conferencia'},
+    {ic:'clipboardList', lb:'Ficha do contrato',    pg:'fin-ficha'}
+  ],
   cobranca:[
     {ic:'dollar',    lb:'Inadimplentes',          pg:'inadimplentes'}
   ],
@@ -861,6 +867,7 @@ async function carregarCorretoresDoBanco(force){
 }
 const TITLES={
   inadimplentes:'Inadimplentes',
+  'fin-painel':'Financeiro', 'fin-conferencia':'Conferência do financeiro', 'fin-ficha':'Ficha do contrato',
   home:'Portal',juridico:'Sistema Jurídico','interno-home':'Sistema Interno',
   manutencao:'Manutenção Predial',requisicoes:'Requisições Internas',
   'req-ti':'Chamados T.I. (Fabio)','req-manut':'Manutenção Interna (Marcelo)',

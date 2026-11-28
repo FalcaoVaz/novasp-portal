@@ -30,6 +30,10 @@
 [functions."inadimplencia-sync"]
   schedule = "*/30 * * * *"
 
+# Área do Financeiro (28/11/2026): cópia financeira do Imoview + conferência — 7h40, 11h40, 14h40 e 17h40 de SP
+[functions."financeiro-sync"]
+  schedule = "40 10,14,17,20 * * *"
+
 [[headers]]
   for = "/*"
   [headers.values]
