@@ -49,3 +49,6 @@
   from = "/acompanhar/*"
   to = "/.netlify/functions/acompanhar?t=:splat"
   status = 200
+
+[functions."financeiro-resumo"]
+  schedule = "0 11 * * 1-5"

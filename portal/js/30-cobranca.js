@@ -23,7 +23,8 @@
   function podeAcessarCobranca() {
     if (typeof CUR === 'undefined' || !CUR) return false;
     if (!COBRANCA_LIBERADA) return !!CUR.admin;
-    return !!(CUR.admin || CUR.judicial || CUR.acesso_juridico || /(financeiro|encargos|jur[ií]dico|administra|diretoria|superintend)/i.test(CUR.dept || ''));
+    return !!(CUR.admin || CUR.judicial || CUR.acesso_juridico || /(financeiro|encargos|jur[ií]dico|administra|diretoria|superintend)/i.test(CUR.dept || '')
+      || (typeof podeAcessarFinanceiro === 'function' && podeAcessarFinanceiro()));   // time do Nogueira (área do Financeiro, 29/11)
   }
   window.podeAcessarCobranca = podeAcessarCobranca;
 

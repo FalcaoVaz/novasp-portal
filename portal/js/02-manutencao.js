@@ -503,7 +503,9 @@ const MENUS={
   financeiro:[
     {ic:'dollar',    lb:'Painel',               pg:'fin-painel'},
     {ic:'clipboard', lb:'Conferência',          pg:'fin-conferencia'},
-    {ic:'clipboardList', lb:'Ficha do contrato',    pg:'fin-ficha'}
+    {ic:'clipboardList', lb:'Ficha do contrato',    pg:'fin-ficha'},
+    {ic:'book',      lb:'Relatórios',           pg:'fin-relatorios'},
+    {ic:'target',    lb:'Cobrança (inadimplentes)', pg:'inadimplentes', se:'cobranca'}   // fase 2 (29/11): mesma tela do módulo Cobrança
   ],
   cobranca:[
     {ic:'dollar',    lb:'Inadimplentes',          pg:'inadimplentes'}
@@ -867,7 +869,7 @@ async function carregarCorretoresDoBanco(force){
 }
 const TITLES={
   inadimplentes:'Inadimplentes',
-  'fin-painel':'Financeiro', 'fin-conferencia':'Conferência do financeiro', 'fin-ficha':'Ficha do contrato',
+  'fin-painel':'Financeiro', 'fin-conferencia':'Conferência do financeiro', 'fin-ficha':'Ficha do contrato', 'fin-relatorios':'Relatórios do financeiro',
   home:'Portal',juridico:'Sistema Jurídico','interno-home':'Sistema Interno',
   manutencao:'Manutenção Predial',requisicoes:'Requisições Internas',
   'req-ti':'Chamados T.I. (Fabio)','req-manut':'Manutenção Interna (Marcelo)',

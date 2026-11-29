@@ -117,18 +117,22 @@
       await carregar();
       const hoje = hojeS(), mes = hoje.slice(0, 7), d30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
       const ini = mes + '-01', fim = new Date(+mes.slice(0, 4), +mes.slice(5, 7), 0).toISOString().slice(0, 10);
-      const mov = await todos('fin_movimentos', `?select=vencimento,pagamento,saldo,tipo_cliente,quitacoes,repasses&vencimento=gte.${ini}&vencimento=lte.${d30 > fim ? d30 : fim}`);
+      const ini2 = new Date(+mes.slice(0, 4), +mes.slice(5, 7) - 3, 1).toISOString().slice(0, 10);   // repasses atrasados de boletos anteriores
+      const mov = await todos('fin_movimentos', `?select=vencimento,pagamento,saldo,tipo_cliente,quitacoes,repasses&vencimento=gte.${ini2}&vencimento=lte.${d30 > fim ? d30 : fim}`);
       const loc = mov.filter(m => /^locat/i.test(m.tipo_cliente));
       const aVencer = loc.filter(m => !m.pagamento && m.vencimento >= hoje && m.vencimento <= d30);
-      const recebMes = loc.flatMap(m => m.quitacoes || []).filter(q => q.data && q.data.slice(0, 7) === mes).reduce((s, q) => s + (q.valor || 0), 0);
-      const repPend = loc.filter(m => m.vencimento <= fim).flatMap(m => m.repasses || []).filter(r => !r.pagamento && (r.saldo || 0) > 0 && r.vencimento && r.vencimento <= fim);
+      const recebMes = loc.filter(m => m.vencimento >= ini2).flatMap(m => m.quitacoes || []).filter(q => q.data && q.data.slice(0, 7) === mes).reduce((s, q) => s + (q.valor || 0), 0);
+      // repasse no Imoview: saldo NEGATIVO = valor que o proprietário recebe; "a pagar" = locatário já pagou e o repasse não saiu
+      const pagou = m => m.pagamento || (m.quitacoes || []).some(q => q.data);
+      const repPend = loc.filter(pagou).flatMap(m => m.repasses || []).filter(r => !r.pagamento && (r.saldo || 0) < 0);
+      const repAtras = repPend.filter(r => r.vencimento && r.vencimento < hoje);
       const abertos = _alertas.filter(a => situ(a) !== 'ignorado');
       const kpi = (cor, lb, v, sub, on) => `<div class="sc" style="cursor:${on ? 'pointer' : 'default'}" ${on ? `onclick="${on}"` : ''}><div class="sa" style="background:${cor}"></div><div class="sl">${lb}</div><div class="sv">${v}</div>${sub ? `<div style="font-size:12px;color:#64748b">${sub}</div>` : ''}</div>`;
       const porGrupo = g => abertos.filter(a => a.grupo === g);
       el.innerHTML = cab('Financeiro', 'Imoview em uma tela: conferência antes da remessa, controles da carteira e ficha do contrato') +
-        `<div class="sg">${kpi('#1d4ed8', 'A receber em 30 dias', R$(aVencer.reduce((s, m) => s + (m.saldo || 0), 0)), aVencer.length + ' cobranças')}
-          ${kpi('#16a34a', 'Recebido no mês', R$(recebMes), 'baixas com data neste mês')}
-          ${kpi('#047857', 'Repasses a pagar no mês', R$(repPend.reduce((s, r) => s + (r.saldo || 0), 0)), repPend.length + ' repasses em aberto')}
+        `<div class="sg">${kpi('#1d4ed8', 'A receber em 30 dias', R$(aVencer.reduce((s, m) => s + (m.saldo || 0), 0)), aVencer.length + ' cobranças', "Financeiro.relAbrir('receber')")}
+          ${kpi('#16a34a', 'Recebido no mês', R$(recebMes), 'baixas com data neste mês', "Financeiro.relAbrir('recebido')")}
+          ${kpi('#047857', 'Repasses a pagar', R$(repPend.reduce((s, r) => s - (r.saldo || 0), 0)), repPend.length + ' com o locatário já pago' + (repAtras.length ? ` · <b style="color:#b91c1c">${repAtras.length} vencidos</b>` : ''), "Financeiro.relAbrir('repasses')")}
           ${kpi('#b91c1c', 'Pontos de atenção', abertos.length, abertos.filter(a => a.gravidade === 3).length + ' de gravidade alta', "goTo('fin-conferencia')")}</div>
         <div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700;margin-bottom:8px">Conferência por assunto</div>
           ${Object.entries(GRUPOS).map(([g, [lb, cor, fundo]]) => { const L = porGrupo(g); const tipos = {}; L.forEach(a => { tipos[a.tipo] = (tipos[a.tipo] || 0) + 1; });
@@ -277,10 +281,161 @@
     } catch (e) { el.innerHTML = `<div style="color:#b91c1c">Erro: ${esc(e.message)}</div>`; }
   }
 
+  // ── RELATÓRIOS (fase 2, 29/11/2026) ────────────────────────────
+  // Tudo lido das tabelas fin_* (cópia do Imoview). Sinal do repasse no Imoview: saldo NEGATIVO = valor que o proprietário recebe.
+  const RELS = [['receber', 'A receber'], ['recebido', 'Recebido'], ['repasses', 'Repasses'], ['receita', 'Receita (taxas)'], ['reajustes', 'Reajustes'], ['vigencia', 'Fim de contrato'], ['seguros', 'Seguros e garantias']];
+  const PL_TAXAS = { 4: 'Taxa de administração', 5: 'Taxa de intermediação', 6: 'Adm. sobre multa', 7: 'Adm. sobre juros' };
+  const _r = { tipo: 'receber', mes: hojeS().slice(0, 7), saida: null };
+  let _ctrFull = null;
+  const mesFim = m => { const [a, b] = m.split('-').map(Number); return new Date(Date.UTC(a, b, 0)).toISOString().slice(0, 10); };
+  const mesAdd = (m, n) => { const [a, b] = m.split('-').map(Number); return new Date(Date.UTC(a, b - 1 + n, 1)).toISOString().slice(0, 7); };
+  const nomeMes = m => new Date(m + '-15T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const soma = (L, f) => L.reduce((s, x) => s + (Number(f(x)) || 0), 0);
+  const totalMov = m => soma(m.detalhes || [], x => x.valor);
+  const pagoEm = m => m.pagamento || ((m.quitacoes || []).find(q => q.data) || {}).data || null;
+  async function contratosFull() { if (!_ctrFull) _ctrFull = new Map((await todos('fin_contratos', '?select=*&order=codigo')).map(c => [c.codigo, c])); return _ctrFull; }
+  const LOC = '&tipo_cliente=like.Locat*';
+
+  const RELATORIO = {
+    async receber(m) {
+      const ini = m + '-01', fim = mesFim(m), hoje = hojeS();
+      const L = await todos('fin_movimentos', `?select=codigo,contrato,vencimento,pagamento,detalhes,quitacoes,historico&vencimento=gte.${ini}&vencimento=lte.${fim}${LOC}&order=vencimento,contrato`);
+      const linhas = L.map(x => { const p = pagoEm(x); return { venc: x.vencimento, ct: x.contrato, valor: totalMov(x), sit: p ? 'Pago ' + br(p) : x.vencimento < hoje ? 'Em atraso' : 'A vencer', hist: x.historico, _p: !!p }; });
+      const pagos = linhas.filter(l => l._p), atras = linhas.filter(l => !l._p && l.venc < hoje), aVencer = linhas.filter(l => !l._p && l.venc >= hoje);
+      return { resumo: [['Previsto no mês', R$(soma(linhas, l => l.valor)), linhas.length + ' boletos'], ['Já recebido', R$(soma(pagos, l => l.valor)), pagos.length + ' pagos'],
+          ['Em atraso', R$(soma(atras, l => l.valor)), atras.length + ' boletos'], ['A vencer', R$(soma(aVencer, l => l.valor)), aVencer.length + ' boletos']],
+        cols: [['Vencimento', 'D'], ['Contrato', 'C'], ['Locatário', 'L'], ['Imóvel', 'E'], ['Histórico', 'T'], ['Valor', 'R'], ['Situação', 'T']],
+        rows: linhas.map(l => [l.venc, l.ct, l.ct, l.ct, l.hist, l.valor, l.sit]) };
+    },
+    async recebido(m) {
+      const ini = m + '-01', fim = mesFim(m);
+      const L = await todos('fin_movimentos', `?select=codigo,contrato,vencimento,pagamento,detalhes,quitacoes&pagamento=gte.${ini}&pagamento=lte.${fim}${LOC}&order=pagamento,contrato`);
+      const linhas = [];
+      L.forEach(x => { const qs = (x.quitacoes || []).filter(q => q.data && q.data.slice(0, 7) === m);
+        if (qs.length) qs.forEach(q => linhas.push({ data: q.data, ct: x.contrato, forma: q.forma, valor: q.valor, venc: x.vencimento }));
+        else linhas.push({ data: x.pagamento, ct: x.contrato, forma: '—', valor: totalMov(x), venc: x.vencimento }); });
+      const formas = {}; linhas.forEach(l => { formas[l.forma] = (formas[l.forma] || 0) + (l.valor || 0); });
+      return { resumo: [['Recebido no mês', R$(soma(linhas, l => l.valor)), linhas.length + ' baixas']].concat(Object.entries(formas).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([f, v]) => [f, R$(v), ''])),
+        cols: [['Pago em', 'D'], ['Contrato', 'C'], ['Locatário', 'L'], ['Imóvel', 'E'], ['Forma', 'T'], ['Valor', 'R'], ['Vencimento', 'D']],
+        rows: linhas.map(l => [l.data, l.ct, l.ct, l.ct, l.forma, l.valor, l.venc]),
+        nota: 'Baixas registradas no Imoview. Pagamentos baixados só no Guess não aparecem.' };
+    },
+    async repasses(m) {
+      const fim = mesFim(m);
+      const L = await todos('fin_movimentos', `?select=codigo,contrato,vencimento,pagamento,quitacoes,repasses&vencimento=gte.${mesAdd(m, -2)}-01&vencimento=lte.${fim}${LOC}`);
+      const linhas = [];
+      L.forEach(x => (x.repasses || []).forEach(r => {
+        const doMes = r.pagamento ? r.pagamento.slice(0, 7) === m : (r.vencimento || '').slice(0, 7) === m || (m === hojeS().slice(0, 7) && pagoEm(x) && (r.vencimento || '') < m + '-01');
+        if (!doMes || Math.abs(r.saldo || 0) < 0.01) return;
+        // o Imoview bloqueia o repasse até o locatário pagar; "bloqueado" aqui = locatário pagou e o repasse continua travado
+        const k = r.pagamento ? 'pago' : !pagoEm(x) ? 'aguard' : r.bloqueado ? 'bloq' : 'apagar';
+        const sit = { pago: 'Pago ' + br(r.pagamento), aguard: 'Aguardando o locatário', bloq: 'Bloqueado (locatário já pagou)', apagar: 'A pagar (locatário já pagou)' }[k];
+        linhas.push({ venc: r.vencimento, prop: r.nome, ct: x.contrato, valor: -(r.saldo || 0), sit, _k: k });
+      }));
+      linhas.sort((a, b) => String(a.venc).localeCompare(String(b.venc)) || a.ct - b.ct);
+      const g = k => linhas.filter(l => l._k === k);
+      return { resumo: [['Pagos', R$(soma(g('pago'), l => l.valor)), g('pago').length + ' repasses'], ['A pagar (locatário já pagou)', R$(soma(g('apagar'), l => l.valor)), g('apagar').length + ' repasses'],
+          ['Aguardando o locatário', R$(soma(g('aguard'), l => l.valor)), g('aguard').length + ' repasses'], ['Bloqueados com o locatário pago', R$(soma(g('bloq'), l => l.valor)), g('bloq').length + ' repasses']],
+        cols: [['Vencimento do repasse', 'D'], ['Proprietário', 'T'], ['Contrato', 'C'], ['Imóvel', 'E'], ['Valor ao proprietário', 'R'], ['Situação', 'T']],
+        rows: linhas.map(l => [l.venc, l.prop, l.ct, l.ct, l.valor, l.sit]),
+        nota: 'Repasses pagos no mês e os que vencem no mês (inclui os atrasados cujo locatário já pagou). Valor negativo = o proprietário deve à imobiliária no mês.' };
+    },
+    async receita(m) {
+      const ini = m + '-01', fim = mesFim(m);
+      const [pagos, prev] = await Promise.all([
+        todos('fin_movimentos', `?select=contrato,repasses&pagamento=gte.${ini}&pagamento=lte.${fim}${LOC}`),
+        todos('fin_movimentos', `?select=contrato,repasses&vencimento=gte.${ini}&vencimento=lte.${fim}${LOC}`)]);
+      const taxas = L => { const por = new Map(), tot = { 4: 0, 5: 0, 6: 0, 7: 0 };
+        L.forEach(x => (x.repasses || []).forEach(r => (r.detalhes || []).forEach(d => { if (!PL_TAXAS[d.plano]) return;
+          const o = por.get(x.contrato) || { 4: 0, 5: 0, 6: 0, 7: 0 }; o[d.plano] += d.valor || 0; tot[d.plano] += d.valor || 0; por.set(x.contrato, o); })));
+        return { por, tot, total: tot[4] + tot[5] + tot[6] + tot[7] }; };
+      const R = taxas(pagos), P = taxas(prev);
+      return { resumo: [['Receita realizada', R$(R.total), 'boletos pagos no mês'], ['Administração', R$(R.tot[4]), ''], ['Intermediação', R$(R.tot[5]), ''], ['Prevista pelos vencimentos', R$(P.total), 'boletos com vencimento no mês']],
+        cols: [['Contrato', 'C'], ['Locatário', 'L'], ['Imóvel', 'E'], ['Administração', 'R'], ['Intermediação', 'R'], ['Sobre multa/juros', 'R'], ['Total', 'R']],
+        rows: [...R.por.entries()].sort((a, b) => a[0] - b[0]).map(([ct, o]) => [ct, ct, ct, o[4], o[5], o[6] + o[7], o[4] + o[5] + o[6] + o[7]]),
+        nota: 'Taxas retidas nos repasses dos boletos pagos no mês (regime de caixa). Taxas de vendas e outras receitas não entram.' };
+    },
+    async reajustes(m) {
+      const C = await contratosFull(), ini = m + '-01', fim = mesFim(m);
+      const L = [...C.values()].filter(c => c.data_proximo_reajuste >= ini && c.data_proximo_reajuste <= fim).sort((a, b) => a.data_proximo_reajuste.localeCompare(b.data_proximo_reajuste));
+      const ind = {}; L.forEach(c => { const k = c.indice_reajuste || 'sem índice'; ind[k] = (ind[k] || 0) + 1; });
+      return { resumo: [['Reajustes no mês', L.length, 'contratos']].concat(Object.entries(ind).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => [k, n, 'contratos'])),
+        cols: [['Data do reajuste', 'D'], ['Contrato', 'C'], ['Locatário', 'L'], ['Imóvel', 'E'], ['Índice', 'T'], ['Aluguel atual', 'R'], ['Data no Guess', 'D']],
+        rows: L.map(c => [c.data_proximo_reajuste, c.codigo, c.codigo, c.codigo, c.indice_reajuste, c.valor_aluguel, c.guess_prox_reajuste]) };
+    },
+    async vigencia(m) {
+      const C = await contratosFull(), ini = m + '-01', fim = mesFim(m);
+      const L = [...C.values()].filter(c => c.data_fim >= ini && c.data_fim <= fim).sort((a, b) => a.data_fim.localeCompare(b.data_fim));
+      return { resumo: [['Contratos terminando', L.length, nomeMes(m)], ['Aluguel somado', R$(soma(L, c => c.valor_aluguel)), 'por mês']],
+        cols: [['Fim da vigência', 'D'], ['Contrato', 'C'], ['Locatário', 'L'], ['Imóvel', 'E'], ['Início', 'D'], ['Aluguel', 'R'], ['Garantia', 'T']],
+        rows: L.map(c => [c.data_fim, c.codigo, c.codigo, c.codigo, c.data_inicio, c.valor_aluguel, c.garantia]),
+        nota: 'Pela data de fim cadastrada no Imoview. Contrato vencido que segue por prazo indeterminado continua ativo.' };
+    },
+    async seguros(m) {
+      const C = await contratosFull(), ini = m + '-01', fim = mesFim(m), L = [];
+      C.forEach(c => { const si = c.seguro_incendio || {}, gl = c.garantia_locaticia || {};
+        if (si.fim && si.fim >= ini && si.fim <= fim) L.push([si.fim, 'Seguro incêndio', c.codigo, c.codigo, c.codigo, si.seguradora || '', si.valor]);
+        if (gl.fim && gl.fim >= ini && gl.fim <= fim) L.push([gl.fim, gl.forma || c.garantia || 'Garantia', c.codigo, c.codigo, c.codigo, gl.seguradora || '', gl.valor]); });
+      L.sort((a, b) => a[0].localeCompare(b[0]));
+      return { resumo: [['Vencendo no mês', L.length, ''], ['Seguro incêndio', L.filter(l => l[1] === 'Seguro incêndio').length, ''], ['Garantias (fiança, título…)', L.filter(l => l[1] !== 'Seguro incêndio').length, '']],
+        cols: [['Vencimento', 'D'], ['Tipo', 'T'], ['Contrato', 'C'], ['Locatário', 'L'], ['Imóvel', 'E'], ['Seguradora', 'T'], ['Valor', 'R']], rows: L };
+    },
+  };
+  // célula conforme o tipo da coluna: D data, R valor, C contrato (link p/ ficha), L locatário e E endereço (do contrato), T texto
+  const celHtml = (t, v) => { if (t === 'D') return br(v); if (t === 'R') return `<span style="white-space:nowrap${v < 0 ? ';color:#b91c1c' : ''}">${R$(v)}</span>`;
+    if (t === 'C') { const c = _ctr.get(v) || {}; return `<a href="#" onclick="Financeiro.ficha(${+v});return false"><b>${v}</b></a>${c.codigo_auxiliar ? `<br><small style="color:#64748b">Guess ${esc(c.codigo_auxiliar)}</small>` : ''}`; }
+    if (t === 'L') return esc((_ctr.get(v) || {}).locatario_nome || ''); if (t === 'E') return `<span style="font-size:12px">${esc((_ctr.get(v) || {}).endereco || '')}</span>`; return esc(v); };
+  const celCsv = (t, v) => { if (t === 'D') return v ? br(v) : ''; if (t === 'R') return v == null ? '' : (Math.round(v * 100) / 100).toFixed(2).replace('.', ',');
+    if (t === 'L') return (_ctr.get(v) || {}).locatario_nome || ''; if (t === 'E') return (_ctr.get(v) || {}).endereco || ''; return v == null ? '' : v; };
+
+  async function relatorios() {
+    const el = document.getElementById('fin-relatorios-root'); if (!el) return;
+    el.innerHTML = '<div style="padding:20px;color:#94a3b8">Carregando…</div>';
+    try { await carregar(); } catch (e) { el.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; return; }
+    el.innerHTML = cab('Relatórios', 'Recebimentos, repasses, receita, reajustes e vencimentos do mês — direto do Imoview, com planilha') +
+      `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px" id="fin-rel-tipos"></div>
+       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+         <button class="btn btn-o bsm" onclick="Financeiro.relMes(-1)">◀</button><input type="month" class="fc" id="fin-rel-mes" style="max-width:170px;padding:6px 8px" value="${_r.mes}" onchange="Financeiro.relMes(0,this.value)">
+         <button class="btn btn-o bsm" onclick="Financeiro.relMes(1)">▶</button><button class="btn btn-o bsm" onclick="Financeiro.relCsv()" id="fin-rel-csv">Baixar planilha</button></div>
+       <div id="fin-rel-corpo"></div>`;
+    relGerar();
+  }
+  async function relGerar() {
+    const t = document.getElementById('fin-rel-tipos'), corpo = document.getElementById('fin-rel-corpo'); if (!corpo) return;
+    t.innerHTML = RELS.map(([k, lb]) => `<button class="btn ${_r.tipo === k ? 'btn-p' : 'btn-o'} bsm" onclick="Financeiro.relTipo('${k}')">${lb}</button>`).join('');
+    const mi = document.getElementById('fin-rel-mes'); if (mi) mi.value = _r.mes;
+    corpo.innerHTML = '<div style="padding:20px;color:#94a3b8">Montando o relatório…</div>'; _r.saida = null;
+    const pedido = _r.tipo + _r.mes;
+    try {
+      const s = await RELATORIO[_r.tipo](_r.mes);
+      if (pedido !== _r.tipo + _r.mes) return;   // trocou de relatório no meio
+      _r.saida = s;
+      const mostra = s.rows.slice(0, 500);
+      corpo.innerHTML = `<div class="sg">${s.resumo.map(([lb, v, sub], i) => `<div class="sc"><div class="sa" style="background:${['#1d4ed8', '#16a34a', '#b45309', '#64748b'][i] || '#64748b'}"></div><div class="sl">${esc(lb)}</div><div class="sv">${esc(v)}</div>${sub ? `<div style="font-size:12px;color:#64748b">${esc(sub)}</div>` : ''}</div>`).join('')}</div>
+        <div class="tw tbl" style="margin-top:12px"><table><thead><tr>${s.cols.map(([n, ty]) => `<th${ty === 'R' ? ' style="text-align:right"' : ''}>${esc(n)}</th>`).join('')}</tr></thead><tbody>
+        ${mostra.length ? mostra.map(r => '<tr>' + r.map((v, i) => `<td style="font-size:13px${s.cols[i][1] === 'R' ? ';text-align:right' : ''}">${celHtml(s.cols[i][1], v)}</td>`).join('') + '</tr>').join('')
+          : `<tr><td colspan="${s.cols.length}"><div class="empty"><div class="ei">📭</div><p>Nada em ${esc(nomeMes(_r.mes))}.</p></div></td></tr>`}</tbody></table></div>
+        ${s.rows.length > mostra.length ? `<div style="font-size:12px;color:#64748b;margin-top:6px">Mostrando 500 de ${s.rows.length}. A planilha traz todas.</div>` : ''}
+        ${s.nota ? `<div style="font-size:12px;color:#64748b;margin-top:8px">${esc(s.nota)}</div>` : ''}`;
+      const b = document.getElementById('fin-rel-csv'); if (b) b.textContent = `Baixar planilha (${s.rows.length})`;
+    } catch (e) { corpo.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; }
+  }
+  function relTipo(k) { _r.tipo = k; relGerar(); }
+  function relAbrir(k) { _r.tipo = k; _r.mes = hojeS().slice(0, 7); goTo('fin-relatorios'); }
+  function relMes(n, v) { _r.mes = v && /^\d{4}-\d{2}$/.test(v) ? v : mesAdd(_r.mes, n); relGerar(); }
+  function relCsv() {
+    const s = _r.saida; if (!s) return;
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const cab2 = s.cols.flatMap(([n, t]) => t === 'C' ? [n, 'Guess'] : [n]);
+    const linhas = [cab2].concat(s.rows.map(r => r.flatMap((v, i) => s.cols[i][1] === 'C' ? [v, (_ctr.get(v) || {}).codigo_auxiliar || ''] : [celCsv(s.cols[i][1], v)])));
+    const blob = new Blob(['﻿' + linhas.map(l => l.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `financeiro-${_r.tipo}-${_r.mes}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
   async function recarregar() {
     _carregado = 0; await carregar(true).catch(e => toast('Erro: ' + e.message, 'err'));
     const ativa = document.querySelector('.page.active'); const id = ativa && ativa.id;
-    if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina();
+    if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); }
   }
-  window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, buscar, tratar, desfazer, csv, atualizarAgora, recarregar };
+  window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir };
 })();

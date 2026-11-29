@@ -180,6 +180,7 @@ function setMod(mod){
   const itens = (mod==='gestao' && typeof menuGestaoItens==='function') ? menuGestaoItens()
               : (mod==='vendas' && typeof menuVendasItens==='function') ? menuVendasItens()
               : (MENUS[mod]||[]).filter(i=>!i.soAdmin || (typeof CUR!=='undefined' && CUR && CUR.admin))
+                  .filter(i=> i.se!=='cobranca' || (typeof podeAcessarCobranca==='function' && podeAcessarCobranca()))
                   .filter(i=> !(typeof ehCorretor==='function' && ehCorretor() && mod==='regras' && i.pg!=='reg-vendas'))
                   .filter(i=> mod!=='acervo' || typeof podeAcervoItem!=='function' || podeAcervoItem(i.pg));   // Nido x Guess (22/10)
   const nav=document.getElementById('nav');
@@ -210,6 +211,7 @@ function goTo(pg){
   if(pg==='fin-painel' && window.Financeiro) Financeiro.painel();   // financeiro (28/11/2026)
   if(pg==='fin-conferencia' && window.Financeiro) Financeiro.conferencia();
   if(pg==='fin-ficha' && window.Financeiro) Financeiro.fichaPagina();
+  if(pg==='fin-relatorios' && window.Financeiro) Financeiro.relatorios();
   if(pg==='entrega' && window.EntregaChaves) EntregaChaves.abrir();   // entrega de chaves no banco (23/11/2026)
   if(pg==='requisicoes'){ _reqModoFixo=null; loadReq(); }
   if(pg==='req-ti'){      _reqModoFixo='ti';      loadReq(); }
