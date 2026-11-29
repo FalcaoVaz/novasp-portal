@@ -432,10 +432,199 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `financeiro-${_r.tipo}-${_r.mes}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
+  // ── CORREÇÃO EM LOTE (fase 3, 29/11/2026) ──────────────────────
+  // Só admin e Nogueira (financeiro_lote_pode). Monta o lote (antes → depois), aprova (gera um código que vale 12 h) e
+  // executa no Imoview pelo favorito "Executar lote NSP" (fin-executor.js), na aba do Imoview de quem aprovou.
+  const TIPOS_LOTE = {
+    reajuste_data: { nome: 'Data do próximo reajuste', pronto: true, desc: 'Ações → Alterar datas → só a data do próximo reajuste. O executor confere a data atual antes de gravar.' },
+    bonificacao: { nome: 'Bonificação (desconto)', pronto: false }, taxa_adm: { nome: 'Taxa de administração', pronto: false },
+    repasse_ted: { nome: 'Forma de repasse → TED', pronto: false }, linha_dup: { nome: 'Linha repetida no boleto', pronto: false },
+  };
+  const SITL = { rascunho: ['Rascunho', '#475569', '#f1f5f9'], aprovado: ['Aprovado', '#1d4ed8', '#dbeafe'], executando: ['Executando', '#b45309', '#fef3c7'], concluido: ['Concluído', '#047857', '#d1fae5'], cancelado: ['Cancelado', '#64748b', '#f1f5f9'] };
+  const SITI = { pendente: ['Pendente', '#475569', '#f1f5f9'], ok: ['Gravado', '#047857', '#d1fae5'], erro: ['Erro', '#b91c1c', '#fee2e2'], pulado: ['Pulado', '#b45309', '#fef3c7'] };
+  const EXEC_URL = 'https://novasp.netlify.app/fin-executor.js';
+  const BOOKMARK = `javascript:(()=>{const s=document.createElement('script');s.src='${EXEC_URL}?'+Date.now();document.body.appendChild(s)})()`;
+  let _lotes = [], _loteAb = null, _novo = null;
+  const isoAddMes = (iso, n) => { const [a, m, d] = iso.split('-').map(Number); const u = new Date(Date.UTC(a, m - 1 + n + 1, 0)).getUTCDate(); return new Date(Date.UTC(a, m - 1 + n, Math.min(d, u))).toISOString().slice(0, 10); };
+  // reajuste: data sugerida. Vencida → mesmo dia/mês no próximo ano a partir de hoje; Guess ≥ 2 meses de diferença → aniversário do Guess + 1 mês
+  // (regra PÓS validada na migração: o Imoview reajusta o boleto do mês seguinte ao aniversário), mantendo o dia do Imoview.
+  function sugestaoReajuste(c, tipo) {
+    const hoje = hojeS(), at = c.data_proximo_reajuste;
+    if (tipo === 'reajuste_vencido' && at) { let d = at; while (d < hoje) d = isoAddMes(d, 12); return d; }
+    if (tipo === 'reajuste_guess' && c.guess_prox_reajuste && at) {
+      const alvo = isoAddMes(c.guess_prox_reajuste, 1), dia = +at.slice(8, 10), [a, m] = alvo.split('-').map(Number);
+      const u = new Date(Date.UTC(a, m, 0)).getUTCDate(); return `${a}-${String(m).padStart(2, '0')}-${String(Math.min(dia, u)).padStart(2, '0')}`;
+    }
+    return '';
+  }
+  async function lotes() {
+    const el = document.getElementById('fin-lotes-root'); if (!el) return;
+    if (!podeCorrigirFinanceiroEmLote()) { el.innerHTML = '<div class="card"><div class="cb">Correção em lote: só Rodrigo e Nogueira.</div></div>'; return; }
+    el.innerHTML = '<div style="padding:20px;color:#94a3b8">Carregando…</div>';
+    try { await carregar(); _lotes = await todos('fin_lotes', '?select=id,tipo,titulo,situacao,criado_por,criado_em,aprovado_por,aprovado_em,executado_por,inicio,fim,resumo&order=id.desc'); }
+    catch (e) { el.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; return; }
+    _loteAb = null; _novo = null; renderLotes();
+  }
+  function renderLotes() {
+    const el = document.getElementById('fin-lotes-root'); if (!el) return;
+    el.innerHTML = cab('Correção em lote', 'Monte o lote, confira o antes → depois, aprove e execute no Imoview. Só Rodrigo e Nogueira.') +
+      `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(TIPOS_LOTE).map(([k, t]) => t.pronto
+          ? `<button class="btn btn-p bsm" onclick="Financeiro.loteNovo('${k}')">＋ Novo lote: ${esc(t.nome)}</button>`
+          : `<button class="btn btn-o bsm" disabled title="Ainda não programado — entra depois de testado">${esc(t.nome)} (em breve)</button>`).join('')}
+        <button class="btn btn-o bsm" onclick="Financeiro.loteComo()">Como executar no Imoview</button></div>
+      <div class="tw tbl"><table><thead><tr><th>Lote</th><th>Tipo</th><th>Situação</th><th>Criado</th><th>Aprovado</th><th>Resultado</th></tr></thead><tbody>
+      ${_lotes.length ? _lotes.map(l => { const s = SITL[l.situacao] || SITL.rascunho, r = l.resumo || {};
+        return `<tr style="cursor:pointer" onclick="Financeiro.loteAbrir(${l.id})"><td><b>${l.id}</b><br><small style="color:#64748b">${esc(l.titulo)}</small></td><td style="font-size:13px">${esc((TIPOS_LOTE[l.tipo] || {}).nome || l.tipo)}</td>
+          <td>${pill(s[0], s[1], s[2])}</td><td style="font-size:12px">${esc(l.criado_por)}<br>${new Date(l.criado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</td>
+          <td style="font-size:12px">${l.aprovado_em ? esc(l.aprovado_por) + '<br>' + new Date(l.aprovado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—'}</td>
+          <td style="font-size:12px">${Object.keys(r).length ? Object.entries(r).map(([k, n]) => `${(SITI[k] || [k])[0]}: ${n}`).join(' · ') : '—'}</td></tr>`; }).join('')
+        : '<tr><td colspan="6"><div class="empty"><div class="ei">🧾</div><p>Nenhum lote ainda.</p></div></td></tr>'}</tbody></table></div>`;
+  }
+  function loteComo(codigo) {
+    const el = document.getElementById('fin-lotes-root'); if (!el) return;
+    const box = document.createElement('div');
+    box.innerHTML = `<div style="position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)this.remove()">
+      <div class="card" style="max-width:620px;width:100%;padding:18px 20px;max-height:90vh;overflow:auto">
+        <div style="font-size:17px;font-weight:700;margin-bottom:8px">Como executar o lote no Imoview</div>
+        ${codigo ? `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;margin-bottom:12px">Código do lote (vale 12 horas, aparece <b>só agora</b>):
+          <div style="display:flex;gap:6px;margin-top:6px"><input class="fc" readonly value="${esc(codigo)}" style="font-family:monospace" onclick="this.select()"><button class="btn btn-o bsm" onclick="navigator.clipboard.writeText('${esc(codigo)}');toast('Código copiado.','ok')">Copiar</button></div></div>` : ''}
+        <ol style="padding-left:18px;line-height:1.6;font-size:14px">
+          <li><b>Uma vez só:</b> arraste este botão para a barra de favoritos do navegador → <a href="${esc(BOOKMARK)}" onclick="toast('Arraste para a barra de favoritos (não clique aqui).','err');return false" style="display:inline-block;padding:4px 10px;border-radius:6px;background:#047857;color:#fff;text-decoration:none;font-weight:600">Executar lote NSP</a>
+            <br><small style="color:#64748b">Sem a barra? Cmd+Shift+B mostra. Também dá para criar um favorito novo e colar no endereço o texto do botão “Copiar favorito”.</small> <button class="btn btn-o bsm" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(BOOKMARK))});toast('Copiado.','ok')">Copiar favorito</button></li>
+          <li>Abra o <b>Imoview</b> (app.imoview.com.br) e entre com o <b>seu</b> usuário.</li>
+          <li>Com o Imoview aberto, clique no favorito <b>Executar lote NSP</b>: abre um painel verde no canto da tela.</li>
+          <li>Cole o código do lote, clique em <b>Abrir</b> e depois em <b>Gravar só o 1º (teste)</b>. Confira esse contrato no Imoview.</li>
+          <li>Estando certo, clique em <b>Gravar todos</b>. Deixe a aba aberta até terminar (pode usar outras abas). O resultado aparece aqui no lote.</li></ol>
+        <div style="font-size:12px;color:#64748b">O executor só grava o que está no lote aprovado e confere cada contrato antes: se o Imoview estiver diferente do que o portal viu, ele pula e avisa. Se a sessão do Imoview cair, entre de novo, clique no favorito e cole o mesmo código — ele continua de onde parou.</div>
+        <div style="text-align:right;margin-top:12px"><button class="btn btn-p" onclick="this.closest('[style*=fixed]').remove()">Fechar</button></div></div></div>`;
+    document.body.appendChild(box.firstElementChild);
+  }
+  // ── novo lote ──
+  async function loteNovo(tipo) {
+    _novo = { tipo, titulo: '', motivo: 'Correção da data do próximo reajuste — lote do portal NSP', itens: [] };
+    const C = await contratosFull();
+    if (tipo === 'reajuste_data') {
+      const vistos = new Set();
+      _alertas.filter(a => (a.tipo === 'reajuste_vencido' || a.tipo === 'reajuste_guess') && situ(a) === 'aberto').forEach(a => {
+        const c = C.get(a.contrato); if (!c || vistos.has(c.codigo)) return; vistos.add(c.codigo);
+        _novo.itens.push({ contrato: c.codigo, atual: c.data_proximo_reajuste || '', nova: sugestaoReajuste(c, a.tipo), origem: nomeTipo(a.tipo, a), marcado: true });
+      });
+      _novo.titulo = 'Data do próximo reajuste — ' + new Date().toLocaleDateString('pt-BR');
+    }
+    renderNovo();
+  }
+  function renderNovo() {
+    const el = document.getElementById('fin-lotes-root'); if (!el || !_novo) return;
+    const t = TIPOS_LOTE[_novo.tipo], sel = _novo.itens.filter(i => i.marcado && i.nova && i.nova !== i.atual);
+    el.innerHTML = cab('Novo lote: ' + esc(t.nome), esc(t.desc)) +
+      `<div class="card" style="padding:12px 14px;margin-bottom:12px;display:grid;gap:8px">
+        <label style="font-size:13px">Título <input class="fc" value="${esc(_novo.titulo)}" oninput="Financeiro.loteCampo('titulo',this.value)"></label>
+        <label style="font-size:13px">Motivo (vai no campo “motivo” do Imoview) <input class="fc" value="${esc(_novo.motivo)}" oninput="Financeiro.loteCampo('motivo',this.value)"></label>
+        <details><summary style="cursor:pointer;font-size:13px;color:#2563eb">Colar uma lista de contratos (código do Imoview ou nº do Guess ; nova data)</summary>
+          <textarea class="fc" id="fin-lote-colar" rows="5" placeholder="2820;25/11/2027&#10;G 9661;25/11/2027" style="margin-top:6px;font-family:monospace;font-size:12px"></textarea>
+          <button class="btn btn-o bsm" style="margin-top:6px" onclick="Financeiro.loteColar()">Adicionar à lista</button>
+          <div style="font-size:12px;color:#64748b;margin-top:4px">Uma linha por contrato. Para usar o nº do Guess, comece com “G ”. Data como dd/mm/aaaa.</div></details></div>
+      <div class="tw tbl"><table><thead><tr><th style="width:30px"><input type="checkbox" ${_novo.itens.length && _novo.itens.every(i => i.marcado) ? 'checked' : ''} onchange="Financeiro.loteMarcar(-1,this.checked)"></th><th>Contrato</th><th>Imóvel / locatário</th><th>Origem</th><th>Data atual no Imoview</th><th>Nova data</th></tr></thead><tbody>
+      ${_novo.itens.length ? _novo.itens.map((i, k) => { const c = _ctr.get(i.contrato) || {}; const igual = i.nova && i.nova === i.atual;
+        return `<tr${i.marcado ? '' : ' style="opacity:.5"'}><td><input type="checkbox" ${i.marcado ? 'checked' : ''} onchange="Financeiro.loteMarcar(${k},this.checked)"></td>
+          <td><b>${i.contrato}</b>${c.codigo_auxiliar ? `<br><small style="color:#64748b">Guess ${esc(c.codigo_auxiliar)}</small>` : ''}</td>
+          <td style="font-size:12px">${esc(c.endereco || '')}<br><small style="color:#64748b">${esc(c.locatario_nome || '')}</small></td><td style="font-size:12px">${esc(i.origem)}</td>
+          <td>${br(i.atual)}</td><td><input type="date" class="fc" style="padding:4px 6px;font-size:13px;max-width:160px" value="${esc(i.nova)}" onchange="Financeiro.loteData(${k},this.value)">${igual ? '<br><small style="color:#b45309">igual à atual</small>' : ''}</td></tr>`; }).join('')
+        : '<tr><td colspan="6"><div class="empty"><div class="ei">📭</div><p>Nenhum contrato com ponto de reajuste em aberto. Cole uma lista acima.</p></div></td></tr>'}</tbody></table></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn btn-o" onclick="Financeiro.lotes()">Cancelar</button>
+        <button class="btn btn-p" ${sel.length ? '' : 'disabled'} onclick="Financeiro.loteSalvar()">Salvar rascunho (${sel.length} contrato${sel.length === 1 ? '' : 's'})</button></div>
+      <div style="font-size:12px;color:#64748b;margin-top:6px">A sugestão segue a regra da migração: vencida → mesmo dia no próximo aniversário; diferente do Guess → aniversário do Guess + 1 mês (o Imoview reajusta o boleto seguinte), mantendo o dia do Imoview. Confira antes de salvar.</div>`;
+  }
+  function loteCampo(k, v) { if (_novo) _novo[k] = v; }
+  function loteMarcar(k, v) { if (!_novo) return; if (k < 0) _novo.itens.forEach(i => { i.marcado = v; }); else _novo.itens[k].marcado = v; renderNovo(); }
+  function loteData(k, v) { if (_novo) { _novo.itens[k].nova = v; renderNovo(); } }
+  async function loteColar() {
+    const C = await contratosFull(), porGuess = new Map(), dupG = new Set();
+    C.forEach(c => { const g = String(c.codigo_auxiliar).replace(/\D/g, ''); if (!g) return; if (porGuess.has(g)) dupG.add(g); porGuess.set(g, c); });
+    const linhas = (document.getElementById('fin-lote-colar').value || '').split(/\n+/).map(s => s.trim()).filter(Boolean); let ok = 0; const ruins = [];
+    linhas.forEach(l => {
+      const m = l.match(/^(g\s*)?(\d+)\s*[;,\t ]\s*(\d{2})\/(\d{2})\/(\d{4})$/i); if (!m) { ruins.push(l); return; }
+      if (m[1] && dupG.has(m[2])) { ruins.push(l + ' (nº do Guess em mais de um contrato — use o código do Imoview)'); return; }
+      const c = m[1] ? porGuess.get(m[2]) : C.get(+m[2]); if (!c) { ruins.push(l + ' (contrato ativo não encontrado)'); return; }
+      const nova = `${m[5]}-${m[4]}-${m[3]}`, j = _novo.itens.find(i => i.contrato === c.codigo);
+      if (j) { j.nova = nova; j.marcado = true; } else _novo.itens.push({ contrato: c.codigo, atual: c.data_proximo_reajuste || '', nova, origem: 'lista colada', marcado: true }); ok++;
+    });
+    renderNovo(); toast(`${ok} contrato(s) na lista` + (ruins.length ? ` · ${ruins.length} linha(s) não entenderam: ${ruins.slice(0, 3).join(' | ')}` : ''), ruins.length ? 'err' : 'ok');
+  }
+  async function loteSalvar() {
+    const sel = _novo.itens.filter(i => i.marcado && i.nova && i.nova !== i.atual);
+    if (!sel.length) return;
+    try {
+      const r = await db._fetch(SBU + '/rest/v1/fin_lotes', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ tipo: _novo.tipo, titulo: _novo.titulo || '', criado_por: quem() }) });
+      const b = await r.json().catch(() => null); if (!r.ok) throw new Error((b && b.message) || r.status);
+      const id = b[0].id;
+      const itens = sel.map(i => ({ lote_id: id, contrato: i.contrato, antes: { data_proximo_reajuste: i.atual || null }, depois: { data_proximo_reajuste: i.nova }, motivo: _novo.motivo || '' }));
+      const r2 = await db._fetch(SBU + '/rest/v1/fin_lote_itens', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(itens) });
+      if (!r2.ok) { const e = await r2.json().catch(() => null); throw new Error((e && e.message) || r2.status); }
+      toast(`Lote ${id} salvo como rascunho. Confira e aprove.`, 'ok'); _novo = null; await lotes(); loteAbrir(id);
+    } catch (e) { toast('Erro ao salvar: ' + e.message, 'err'); }
+  }
+  // ── lote aberto ──
+  async function loteAbrir(id) {
+    const el = document.getElementById('fin-lotes-root'); if (!el) return;
+    try {
+      const [[l], itens] = await Promise.all([db.get('fin_lotes', `?select=*&id=eq.${+id}`), todos('fin_lote_itens', `?select=*&lote_id=eq.${+id}&order=id`)]);
+      if (!l) { toast('Lote não encontrado.', 'err'); return; }
+      const C = await contratosFull();
+      _loteAb = { l, itens }; const s = SITL[l.situacao] || SITL.rascunho, n = {}; itens.forEach(i => { n[i.situacao] = (n[i.situacao] || 0) + 1; });
+      const confirma = i => { if (l.tipo !== 'reajuste_data' || i.situacao !== 'ok') return ''; const c = C.get(i.contrato); if (!c) return '';
+        return c.data_proximo_reajuste === i.depois.data_proximo_reajuste ? '<br><small style="color:#047857">✓ confirmado na atualização do Imoview</small>' : '<br><small style="color:#64748b">aguardando a próxima atualização</small>'; };
+      el.innerHTML = cab(`Lote ${l.id} · ${esc((TIPOS_LOTE[l.tipo] || {}).nome || l.tipo)}`, esc(l.titulo)) +
+        `<div class="card" style="padding:12px 14px;margin-bottom:12px;font-size:13px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div>${pill(s[0], s[1], s[2])} · criado por ${esc(l.criado_por)} em ${new Date(l.criado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+            ${l.aprovado_em ? ` · aprovado por <b>${esc(l.aprovado_por)}</b> em ${new Date(l.aprovado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}
+            ${l.executado_por ? ` · executado na aba de ${esc(l.executado_por)}` : ''}${l.token_expira && new Date(l.token_expira) > new Date() ? ` · código vale até ${new Date(l.token_expira).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}
+            <br>${Object.entries(n).map(([k, v]) => `${(SITI[k] || [k])[0]}: <b>${v}</b>`).join(' · ')}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start"><button class="btn btn-o bsm" onclick="Financeiro.lotes()">← Lotes</button>
+            ${l.situacao === 'rascunho' ? `<button class="btn btn-o bsm" onclick="Financeiro.loteExcluir(${l.id})">Excluir rascunho</button><button class="btn btn-p bsm" onclick="Financeiro.loteAprovar(${l.id})">Aprovar e gerar código</button>` : ''}
+            ${['aprovado', 'executando'].includes(l.situacao) && n.pendente ? `<button class="btn btn-o bsm" onclick="Financeiro.loteAprovar(${l.id})">Gerar novo código</button><button class="btn btn-o bsm" onclick="Financeiro.loteCancelar(${l.id})">Cancelar lote</button>` : ''}
+            <button class="btn btn-o bsm" onclick="Financeiro.loteCsv()">Planilha</button></div></div>
+        <div class="tw tbl"><table><thead><tr><th>Contrato</th><th>Imóvel / locatário</th><th>Antes</th><th>Depois</th><th>Situação</th></tr></thead><tbody>
+        ${itens.map(i => { const c = _ctr.get(i.contrato) || {}, si = SITI[i.situacao] || SITI.pendente;
+          return `<tr><td><a href="#" onclick="Financeiro.ficha(${i.contrato});return false"><b>${i.contrato}</b></a>${c.codigo_auxiliar ? `<br><small style="color:#64748b">Guess ${esc(c.codigo_auxiliar)}</small>` : ''}</td>
+            <td style="font-size:12px">${esc(c.endereco || '')}<br><small style="color:#64748b">${esc(c.locatario_nome || '')}</small></td>
+            <td>${br(i.antes.data_proximo_reajuste)}</td><td><b>${br(i.depois.data_proximo_reajuste)}</b></td>
+            <td style="font-size:12px">${pill(si[0], si[1], si[2])}${i.mensagem ? '<br>' + esc(i.mensagem) : ''}${confirma(i)}</td></tr>`; }).join('')}</tbody></table></div>
+        ${l.situacao === 'rascunho' ? '<div style="font-size:12px;color:#64748b;margin-top:8px">Depois de aprovado, o lote não muda mais. Para alterar, exclua o rascunho e monte outro.</div>' : ''}`;
+    } catch (e) { toast('Erro: ' + e.message, 'err'); }
+  }
+  async function loteAprovar(id) {
+    const novo = _loteAb && _loteAb.l.situacao !== 'rascunho';
+    if (!confirm(novo ? 'Gerar um código novo? O anterior deixa de valer.' : `Aprovar o lote ${id}? Depois de aprovado ele não muda mais e pode ser executado no Imoview.`)) return;
+    try {
+      const r = await db._fetch(SBU + '/rest/v1/rpc/financeiro_lote_aprovar', { method: 'POST', body: JSON.stringify({ p_lote: +id }) });
+      const b = await r.json().catch(() => null); if (!r.ok) throw new Error((b && b.message) || r.status);
+      await loteAbrir(id); loteComo(String(b));
+    } catch (e) { toast('Erro: ' + e.message, 'err'); }
+  }
+  async function loteCancelar(id) {
+    if (!confirm('Cancelar o lote? O código deixa de valer. O que já foi gravado no Imoview continua gravado.')) return;
+    try { const r = await db._fetch(SBU + '/rest/v1/rpc/financeiro_lote_cancelar', { method: 'POST', body: JSON.stringify({ p_lote: +id }) }); if (!r.ok) throw new Error(r.status); loteAbrir(id); }
+    catch (e) { toast('Erro: ' + e.message, 'err'); }
+  }
+  async function loteExcluir(id) {
+    if (!confirm('Excluir este rascunho?')) return;
+    try { const r = await db._fetch(SBU + '/rest/v1/fin_lotes?id=eq.' + (+id), { method: 'DELETE' }); if (!r.ok) throw new Error(r.status); lotes(); }
+    catch (e) { toast('Erro: ' + e.message, 'err'); }
+  }
+  function loteCsv() {
+    if (!_loteAb) return; const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const linhas = [['Lote', 'Contrato', 'Guess', 'Imóvel', 'Locatário', 'Antes', 'Depois', 'Situação', 'Mensagem', 'Executado em']].concat(_loteAb.itens.map(i => { const c = _ctr.get(i.contrato) || {};
+      return [_loteAb.l.id, i.contrato, c.codigo_auxiliar, c.endereco, c.locatario_nome, br(i.antes.data_proximo_reajuste), br(i.depois.data_proximo_reajuste), (SITI[i.situacao] || [i.situacao])[0], i.mensagem, i.executado_em ? new Date(i.executado_em).toLocaleString('pt-BR') : '']; }));
+    const blob = new Blob(['﻿' + linhas.map(l => l.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `lote-${_loteAb.l.id}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
   async function recarregar() {
     _carregado = 0; await carregar(true).catch(e => toast('Erro: ' + e.message, 'err'));
     const ativa = document.querySelector('.page.active'); const id = ativa && ativa.id;
-    if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); }
+    if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
   }
-  window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir };
+  window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir,
+    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv };
 })();
