@@ -67,7 +67,7 @@ const contrato = (c, agora) => { const im = (c.imoveis || [])[0] || {}, si = c.s
     locatario_codigo: c.locatariocodigo || null, locatario_nome: c.locatarionome || '', locatario_pj: dig(c.locatariocpf) === 14,
     valor_aluguel: num(c.valoraluguel), taxa_adm: num(c.taxaadministracao), tipo_taxa_adm: c.tipotaxaadministracao || '',
     taxa_intermediacao: num(c.taxaintermediacao), tipo_taxa_intermediacao: c.tipotaxaintermediacao || '',
-    data_inicio: iso(c.datainicio), data_fim: iso(c.datafim), data_proximo_reajuste: iso(c.dataproximoreajuste), data_proximo_aluguel: iso(c.dataproximoaluguel),
+    data_inicio: iso(c.datainicio), data_fim: iso(c.datafim), data_proximo_reajuste: iso(c.dataproximoreajuste), data_proximo_aluguel: iso(c.dataproximoaluguel), guess_prox_reajuste: null,
     indice_reajuste: c.indicereajuste || '', dia_vencimento: c.diavencimentoaluguel || null, garantia: c.garantia || '', garantido: c.garantido || '', destinacao: c.destinacao || '',
     locadores: (c.imoveis || []).flatMap(i => (i.locadores || []).map(l => ({ codigo: l.codigo, nome: l.nome || '', percentual: num(l.percentual) || 0, forma_repasse: l.formarepasse || '', pj: dig(l.cpfcnpj) === 14 }))),
     seguro_incendio: { seguradora: si.seguradora || '', inicio: iso(si.datainicio), fim: iso(si.datafim), valor: num(si.valor) },
@@ -159,7 +159,11 @@ exports.handler = async (event) => {
   if (!key || !chave || !process.env.IMOVIEW_INTEG_EMAIL || !process.env.IMOVIEW_INTEG_SENHA) { console.error('[financeiro-sync] configuracao'); return { statusCode: 503 }; }
   const H = { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' };
   const rest = (path, opt) => fetch(`${sb}/rest/v1/${path}`, { ...opt, headers: { ...H, ...((opt || {}).headers || {}) } });
-  const upsert = async (tab, rows, conflito) => {
+  const upsert = async (tab, todas, conflito) => {
+    // PostgREST exige as mesmas chaves em todas as linhas do lote e não aceita a mesma chave 2x no mesmo lote
+    const mapa = new Map(); todas.forEach(r => mapa.set(r[conflito], r));
+    const cols = [...new Set([...mapa.values()].flatMap(Object.keys))];
+    const rows = [...mapa.values()].map(r => { const o = {}; cols.forEach(k => { o[k] = k in r ? r[k] : null; }); return o; });
     for (let i = 0; i < rows.length; i += 500) {
       const w = await rest(`${tab}?on_conflict=${conflito}`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 500)) });
       if (!w.ok) throw new Error(`gravar ${tab} ${w.status} ${(await w.text()).slice(0, 150)}`);
