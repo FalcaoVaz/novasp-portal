@@ -8,7 +8,7 @@
 // ═══════════════════════════════════════════════════════════════
 (function () {
   'use strict';
-  const AGORA_FN = 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-sync';
+  const AGORA_FN = 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-agora';
   const GRUPOS = { boleto: ['Boletos', '#1d4ed8', '#dbeafe'], repasse: ['Repasse', '#047857', '#d1fae5'], cadastro: ['Cadastro', '#7c3aed', '#ede9fe'], garantia: ['Garantias', '#b45309', '#fef3c7'] };
   const NOMES = { aluguel_dif: 'Aluguel do boleto ≠ contrato', sem_aluguel: 'Boleto sem aluguel', linha_zero: 'Linha com R$ 0,00', duplicada: 'Cobrança repetida no boleto',
     dois_alugueis: 'Dois aluguéis no mesmo mês', bonif_fim: 'Última parcela da bonificação', sem_cobranca: 'Contrato sem cobrança gerada', aluguel_muda: 'Aluguel muda sem reajuste',
