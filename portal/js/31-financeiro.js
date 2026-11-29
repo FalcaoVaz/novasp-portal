@@ -62,11 +62,34 @@
     ]);
     _ctr = new Map(ctr.map(c => [c.codigo, c])); _alertas = al.sort((a, b) => b.gravidade - a.gravidade || String(a.competencia).localeCompare(String(b.competencia)) || a.contrato - b.contrato); _trat = {}; tr.forEach(t => { _trat[t.chave] = t; }); _sync = sy[0] || {};
     _carregado = Date.now();
+    if (rodando()) setTimeout(acompanhar, 0);
+  }
+  // atualização em andamento (até 15 min desde o início)
+  const rodando = () => _sync && _sync.situacao === 'atualizando' && _sync.inicio && Date.now() - new Date(_sync.inicio) < 15 * 60e3;
+  let _timer = null;
+  function pintarSync() {
+    document.querySelectorAll('.fin-sync-txt').forEach(e => { e.innerHTML = syncTxt(); });
+    document.querySelectorAll('.fin-agora-btn').forEach(b => { b.disabled = rodando(); b.textContent = rodando() ? '⏳ Atualizando…' : '⟳ Atualizar do Imoview'; });
+  }
+  // acompanha a atualização a cada 15 s e recarrega a tela quando termina
+  function acompanhar() {
+    if (_timer) return;
+    pintarSync();
+    _timer = setInterval(async () => {
+      const sy = await db.get('fin_sync', '?select=*&id=eq.1').catch(() => null);
+      if (!sy || !sy[0]) return;
+      _sync = sy[0];
+      if (rodando()) { pintarSync(); return; }
+      clearInterval(_timer); _timer = null;
+      if (/^erro/.test(_sync.situacao || '')) toast('A atualização do Imoview falhou: ' + _sync.situacao, 'err');
+      else toast('Dados do Imoview atualizados.', 'ok');
+      recarregar();
+    }, 15e3);
   }
   const syncTxt = () => {
     const s = _sync || {};
     if (!s.fim && !s.inicio) return 'Ainda não sincronizado.';
-    if (s.situacao === 'atualizando') return 'Atualizando agora (começou ' + new Date(s.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ')…';
+    if (rodando()) return 'Atualizando agora (começou ' + new Date(s.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ')…';
     return `Dados do Imoview de ${new Date(s.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` + (/^erro/.test(s.situacao || '') ? ` · <b style="color:#b91c1c">${esc(s.situacao)}</b>` : '');
   };
   async function atualizarAgora(btn) {
@@ -75,13 +98,15 @@
       const r = await fetch(AGORA_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: '{}' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(j.erro || r.status);
-      toast(j.ja ? 'Já está atualizando. Leva alguns minutos.' : 'Atualização pedida. Leva de 5 a 10 minutos; depois clique em ↻.', 'ok');
+      toast(j.ja ? 'Já está atualizando. A tela se atualiza sozinha quando terminar.' : 'Atualização pedida. Leva uns 5 minutos; a tela se atualiza sozinha quando terminar.', 'ok');
+      _sync = { ..._sync, situacao: 'atualizando', inicio: _sync.situacao === 'atualizando' ? _sync.inicio : new Date().toISOString() };
+      acompanhar(); return;
     } catch (e) { toast('Não consegui pedir a atualização: ' + e.message, 'err'); }
     if (btn) { btn.disabled = false; btn.textContent = '⟳ Atualizar do Imoview'; }
   }
   const cab = (titulo, sub) => `<div class="ph"><div><h1 class="pt">${titulo}</h1><div class="pst">${sub}</div></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-o" onclick="Financeiro.recarregar()">↻</button><button class="btn btn-o" onclick="Financeiro.atualizarAgora(this)">⟳ Atualizar do Imoview</button></div></div>
-    <div style="font-size:12px;color:#64748b;margin:-6px 0 12px">${syncTxt()}</div>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-o" onclick="Financeiro.recarregar()">↻</button><button class="btn btn-o fin-agora-btn" onclick="Financeiro.atualizarAgora(this)" ${rodando() ? 'disabled' : ''}>${rodando() ? '⏳ Atualizando…' : '⟳ Atualizar do Imoview'}</button></div></div>
+    <div class="fin-sync-txt" style="font-size:12px;color:#64748b;margin:-6px 0 12px">${syncTxt()}</div>`;
   const situ = a => { const t = _trat[a.chave]; return t ? t.situacao : 'aberto'; };
 
   // ── PAINEL ─────────────────────────────────────────────────────
