@@ -144,7 +144,11 @@ function conferir(ctrs, movs, hoje) {
     if (imob.length) add(c, 'repasse', 'repasse_imob', 2, '', imob.length === c.locadores.filter(l => l.percentual > 0).length ? 'Repasse fica na imobiliária (nenhum proprietário recebe por TED)' : 'Parte dos proprietários com repasse "Na imobiliária"', imob.map(l => `${l.nome} (${l.percentual}%)`).join(' · '));
     const sp = c.locadores.reduce((s, l) => s + (l.percentual || 0), 0);
     if (c.locadores.length && Math.abs(sp - 100) > 0.01) add(c, 'repasse', 'percentual', 3, '', `Participação dos proprietários soma ${sp.toLocaleString('pt-BR')}%`, c.locadores.map(l => `${l.nome} ${l.percentual}%`).join(' · '));
-    if (c.taxa_adm === 0 && /%/.test(c.tipo_taxa_adm)) add(c, 'repasse', 'taxa_zero', 2, '', 'Taxa de administração 0%');   // 30/11: média (Rodrigo desconfia de erro)
+    if (c.taxa_adm === 0 && /%/.test(c.tipo_taxa_adm)) {
+      // 30/11: média (Rodrigo desconfia de erro), exceto contrato só da família, que não paga taxa (Rodrigo 30/11) → 0 = confere
+      const donos = c.locadores.filter(l => l.percentual > 0), soFamilia = donos.length && donos.every(l => FAMILIA_SEM_TAXA.has(+l.codigo));
+      add(c, 'repasse', 'taxa_zero', soFamilia ? 0 : 2, '', 'Taxa de administração 0%', soFamilia ? 'Família: não paga taxa de administração.' : '');
+    }
     // cadastro
     if (c.data_proximo_reajuste && c.data_proximo_reajuste < hojeS) add(c, 'cadastro', 'reajuste_vencido', 3, '', 'Data do próximo reajuste já passou', `Reajuste previsto para ${c.data_proximo_reajuste.split('-').reverse().join('/')} (${c.indice_reajuste})`);
     if (c.data_proximo_reajuste && c.guess_prox_reajuste) {
@@ -166,6 +170,8 @@ function conferir(ctrs, movs, hoje) {
 
 // ── conferência Guess × Imoview (fase 4) ───────────────────────
 // gc = guess_fin_contratos; gb = guess_fin_boletos (dez/25 em diante); movs = movimentos de locatário do Imoview; corte = posição do Guess (AAAA-MM-DD)
+// locadores da família (códigos do Imoview) que não pagam taxa de administração — Rodrigo, 30/11/2026
+const FAMILIA_SEM_TAXA = new Set([455652, 461386, 451422, 450664]);
 const auxN = c => +String(c.codigo_auxiliar || '').replace(/\D/g, '') || 0;
 const mmaa = k => k.slice(5, 7) + '/' + k.slice(0, 4);
 const brD = s => s ? s.split('-').reverse().join('/') : '';
