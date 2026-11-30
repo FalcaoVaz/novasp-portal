@@ -171,7 +171,7 @@ function conferir(ctrs, movs, hoje) {
 // ── conferência Guess × Imoview (fase 4) ───────────────────────
 // gc = guess_fin_contratos; gb = guess_fin_boletos (dez/25 em diante); movs = movimentos de locatário do Imoview; corte = posição do Guess (AAAA-MM-DD)
 // locadores da família (códigos do Imoview) que não pagam taxa de administração — Rodrigo, 30/11/2026
-const FAMILIA_SEM_TAXA = new Set([455652, 461386, 451422, 450664]);
+const FAMILIA_SEM_TAXA = new Set([455652, 461386, 451422, 450664, 469501]);
 const auxN = c => +String(c.codigo_auxiliar || '').replace(/\D/g, '') || 0;
 const mmaa = k => k.slice(5, 7) + '/' + k.slice(0, 4);
 const brD = s => s ? s.split('-').reverse().join('/') : '';
