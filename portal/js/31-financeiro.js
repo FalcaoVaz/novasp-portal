@@ -528,11 +528,13 @@
     bonificacao: { nome: 'Bonificação (desconto)', pronto: false }, taxa_adm: { nome: 'Taxa de administração', pronto: false },
     repasse_ted: { nome: 'Forma de repasse → TED', pronto: false }, linha_dup: { nome: 'Linha repetida no boleto', pronto: false },
     // 30/11: montado na tela "Retorno do banco" (não pelo botão Novo lote)
+    baixa_repasse: { nome: 'Baixa de repasses (Pagamentos PP)', pronto: true, viaRetorno: true, desc: 'Quita o repasse do proprietário no Imoview (data do pagamento do Guess), só depois do boleto do locatário baixado e com o valor igual ao do Guess.' },
     baixa_boleto: { nome: 'Baixa de boletos (retorno do banco)', pronto: true, viaRetorno: true, desc: 'Quita a cobrança do locatário no Imoview com o valor e a data do crédito do retorno do banco. Encargos do Imoview zerados (pago em dia) ou = juros cobrados pelo banco. O repasse não é mexido.' },
   };
   // antes → depois de cada item, em texto (tela do lote e planilha)
   const AD = {
     reajuste_data: i => [br(i.antes.data_proximo_reajuste), br(i.depois.data_proximo_reajuste)],
+    baixa_repasse: i => [`Repasse venc. ${br(i.antes.vencimento)} · ${R$(i.antes.valor)} em aberto`, `Pago ao proprietário ${R$(i.depois.valor_pago)} em ${br(i.depois.data)}`],
     baixa_boleto: i => [`Venc. ${br(i.antes.vencimento)} · ${R$(i.antes.base)} em aberto`, `Pago ${R$(i.depois.valor_pago)} em ${br(i.depois.data)}${+i.depois.juros > 0 ? ` (juros ${R$(i.depois.juros)})` : ''}`],
   };
   const adTxt = (tipo, i) => (AD[tipo] || AD.reajuste_data)(i);
@@ -791,14 +793,54 @@
         if (Math.abs(s('valor') - t.valor) > 0.01 || Math.abs(s('pago') - t.pago) > 0.01) return `as somas não batem com o total (valor ${R$(s('valor'))} × ${R$(t.valor)}; pago ${R$(s('pago'))} × ${R$(t.pago)})`;
       } else if (r.tipo === 'repasse') {
         if (!r.total || !r.linhas.length) return 'não achei as linhas ou o "Total pago"';
-        if (Math.abs(s('valor') - t.pago) > 0.01) return `a soma das linhas (${R$(s('valor'))}) não bate com o total pago (${R$(t.pago)})`;
-      } else return 'não reconheci o relatório (esperava o retorno de cobrança ou o retorno de pagamento eletrônico do Guess)';
+        if (t.formato === 'pp' && t.linhas !== r.linhas.length) return `li ${r.linhas.length} linhas, a planilha diz ${t.linhas}`;
+        if (t.formato !== 'pp' && Math.abs(s('valor') - t.pago) > 0.01) return `a soma das linhas (${R$(s('valor'))}) não bate com o total pago (${R$(t.pago)})`;
+      } else return 'não reconheci o relatório (esperava o retorno de cobrança, o retorno de pagamento eletrônico ou a planilha "Pagamentos PP" do Guess)';
       return '';
     }
     return { ler, conferir };
   })();
 
+  // Planilha "Pagamentos PP" do Guess (30/11): repasse pago POR CONTRATO e proprietário (doc do boleto, vencimento, valor repassado,
+  // data do pagamento ao proprietário). É ela que permite baixar o repasse no Imoview. A tarifa de TED (R$ 3,23 por TED) o Guess
+  // desconta do proprietário à parte — não está nas linhas e não é lançada no Imoview.
+  const RetPP = {
+    async ler(buf) {
+      if (!window.XLSX) await script('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'XLSX');
+      const wb = window.XLSX.read(buf, { type: 'array' }), A = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+      const hi = A.findIndex(r => r.some(c => String(c).trim() === 'Vlr. Repasse') && r.some(c => String(c).trim() === 'Documento'));
+      if (hi < 0) return { tipo: '', linhas: [] };
+      const H = A[hi].map(c => String(c).trim()), ix = n => H.indexOf(n);
+      const falta = ['Status', 'Propriet.', 'Nome', 'Documento', 'Contrato', 'Vencto', 'Pagto Propriet.', 'Vlr. Repasse'].filter(n => ix(n) < 0);
+      if (falta.length) return { tipo: '', linhas: [], erro: 'faltam colunas: ' + falta.join(', ') };
+      const dt = v => { if (typeof v === 'number' && v > 20000) return new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5).toISOString().slice(0, 10);
+        const m = String(v || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+      const n = v => typeof v === 'number' ? v : (parseFloat(String(v || '').replace(/\./g, '').replace(',', '.')) || 0);
+      const g = (r, k) => ix(k) < 0 ? '' : r[ix(k)];
+      const linhas = [], out = { tipo: 'repasse', linhas, total: null }; let bruto = 0;   // a planilha tem valores com mais de 2 casas: confere o total pela soma bruta
+      for (const r of A.slice(hi + 1)) {
+        const doc = String(g(r, 'Documento')).trim();
+        if (!doc) { const q = n(g(r, 'Nome')), v = n(g(r, 'Vlr. Repasse')); if (q && v && !out.total) out.total = { linhas: q, pago: +v.toFixed(2), formato: 'pp' }; continue; }
+        bruto += n(g(r, 'Vlr. Repasse'));
+        linhas.push({ doc, status: String(g(r, 'Status')).trim(), prop: String(g(r, 'Propriet.')).replace(/\.0$/, ''), proprietario: String(g(r, 'Nome')).trim(), ctr: parseInt(n(g(r, 'Contrato')), 10) || 0,
+          vencimento: dt(g(r, 'Vencto')), pagto: dt(g(r, 'Pagto')), pct: n(g(r, '% Sócio')), aluguel: n(g(r, 'Vlr. Aluguel')), adm: n(g(r, 'Vlr. Adm.')), acrescimo: n(g(r, 'Acréscimo')),
+          desconto: n(g(r, 'Desconto')), valor: +n(g(r, 'Vlr. Repasse')).toFixed(2), pagamento: dt(g(r, 'Pagto Propriet.')) });
+      }
+      const ds = {}; linhas.forEach(l => { if (l.pagamento) ds[l.pagamento] = (ds[l.pagamento] || 0) + 1; });
+      out.data = Object.keys(ds).sort((a, b) => ds[b] - ds[a])[0] || null;
+      out.numero = out.data && out.total ? `PP-${out.data}-${out.total.pago}` : '';
+      if (out.total && Math.abs(bruto - out.total.pago) > 0.01) out.erro = `a soma das linhas (${R$(bruto)}) não bate com o total da planilha (${R$(out.total.pago)})`;
+      return out;
+    },
+  };
   const TIPOS_RET = { cobranca: 'Retorno de cobrança (boletos)', repasse: 'Pagamentos de repasse' };
+  const ehPP = r => ((r && r.total) || {}).formato === 'pp';
+  const nomeRet = r => ehPP(r) ? 'Repasse por contrato (Pagamentos PP)' : TIPOS_RET[r.tipo] || r.tipo;
+  const SITP = {
+    pronto: ['Pronto para baixar', '#047857', '#d1fae5'], aguarda: ['Aguarda a baixa do boleto', '#1d4ed8', '#dbeafe'], lote: ['No lote de baixa', '#1d4ed8', '#dbeafe'],
+    baixado: ['Repasse já pago no Imoview', '#475569', '#f1f5f9'], valor: ['Valor diferente', '#b45309', '#fef3c7'], sem_loc: ['Proprietário não achado', '#b45309', '#fef3c7'],
+    duas: ['0 ou 2+ cobranças no vencimento', '#b91c1c', '#fee2e2'], sem_ctr: ['Contrato não achado', '#b91c1c', '#fee2e2'], nao_pago: ['Não pago no Guess', '#475569', '#f1f5f9'],
+  };
   const SITR = {
     pronto: ['Pronto para baixar', '#047857', '#d1fae5'], lote: ['No lote de baixa', '#1d4ed8', '#dbeafe'], baixado: ['Já baixado no Imoview', '#475569', '#f1f5f9'],
     valor: ['Valor diferente', '#b45309', '#fef3c7'], duas: ['2+ cobranças no vencimento', '#b45309', '#fef3c7'],
@@ -818,24 +860,24 @@
     const el = document.getElementById('fin-retorno-root'); if (!el) return;
     el.innerHTML = cab('Retorno do banco', 'Suba aqui, todo dia, os relatórios do Guess. O portal confere com o Imoview e monta a baixa em lote.') +
       `<div class="card" style="padding:18px;border:2px dashed #cbd5e1;text-align:center;margin-bottom:12px" ondragover="event.preventDefault();this.style.borderColor='#047857'" ondragleave="this.style.borderColor='#cbd5e1'" ondrop="event.preventDefault();this.style.borderColor='#cbd5e1';Financeiro.retSubir(event.dataTransfer.files)">
-        <div style="font-size:15px;font-weight:600;margin-bottom:4px">Arraste os PDFs aqui</div>
-        <div style="font-size:13px;color:#64748b;margin-bottom:10px">“Retorno de cobrança” (boletos) e “Pagamentos efetuados” (repasses), como saem do Guess. Pode subir os dois juntos.<br>O PDF é lido aqui no navegador; o portal guarda só as linhas (dos repasses, sem agência e conta).</div>
-        <label class="btn btn-p bsm" style="cursor:pointer">Escolher arquivos<input type="file" accept="application/pdf,.pdf" multiple style="display:none" onchange="Financeiro.retSubir(this.files);this.value=''"></label>
+        <div style="font-size:15px;font-weight:600;margin-bottom:4px">Arraste os relatórios aqui</div>
+        <div style="font-size:13px;color:#64748b;margin-bottom:10px"><b>Boletos:</b> PDF “Retorno de cobrança”. <b>Repasses:</b> planilha “Pagamentos PP” (repasse por contrato) — o PDF “Pagamentos efetuados” fica só como registro. Pode subir todos juntos.<br>O arquivo é lido aqui no navegador; o portal guarda só as linhas (dos repasses, sem agência e conta).</div>
+        <label class="btn btn-p bsm" style="cursor:pointer">Escolher arquivos<input type="file" accept="application/pdf,.pdf,.xls,.xlsx" multiple style="display:none" onchange="Financeiro.retSubir(this.files);this.value=''"></label>
         <div id="fin-ret-msg" style="font-size:13px;margin-top:10px;text-align:left">${msg || ''}</div></div>
       <div class="tw tbl"><table><thead><tr><th>Data</th><th>Relatório</th><th>Nº</th><th>Linhas</th><th>Total pago</th><th>Enviado</th></tr></thead><tbody>
-      ${_rets.length ? _rets.map(r => `<tr style="cursor:pointer" onclick="Financeiro.retAbrir(${r.id})"><td>${br(r.data)}</td><td>${esc(TIPOS_RET[r.tipo] || r.tipo)}<br><small style="color:#64748b">${esc(r.arquivo)}</small></td>
+      ${_rets.length ? _rets.map(r => `<tr style="cursor:pointer" onclick="Financeiro.retAbrir(${r.id})"><td>${br(r.data)}</td><td>${esc(nomeRet(r))}<br><small style="color:#64748b">${esc(r.arquivo)}</small></td>
           <td>${r.tipo === 'cobranca' ? esc(r.numero) : '—'}</td><td>${(r.total || {}).linhas || '—'}</td><td>${R$((r.total || {}).pago)}</td>
           <td style="font-size:12px">${esc(r.enviado_por)}<br><small style="color:#64748b">${new Date(r.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</small></td></tr>`).join('')
         : '<tr><td colspan="6"><div class="empty"><div class="ei">🏦</div><p>Nenhum retorno ainda.</p></div></td></tr>'}</tbody></table></div>`;
   }
   async function retSubir(files) {
-    files = [...(files || [])].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf'); if (!files.length) return;
+    files = [...(files || [])].filter(f => /\.(pdf|xlsx?)$/i.test(f.name) || f.type === 'application/pdf'); if (!files.length) return;
     const msg = [], put = () => { const m = document.getElementById('fin-ret-msg'); if (m) m.innerHTML = msg.join('<br>'); };
     let ultimo = null;
     for (const f of files) {
       msg.push(`⏳ ${esc(f.name)}: lendo…`); put(); const k = msg.length - 1;
       try {
-        const r = await RetPDF.ler(await f.arrayBuffer()), erro = RetPDF.conferir(r);
+        const buf = await f.arrayBuffer(), r = /\.xlsx?$/i.test(f.name) ? await RetPP.ler(buf) : await RetPDF.ler(buf), erro = r.erro || RetPDF.conferir(r);
         if (erro) { msg[k] = `❌ <b>${esc(f.name)}</b>: ${esc(erro)}. Nada foi gravado.`; put(); continue; }
         const ja = _rets.find(x => x.tipo === r.tipo && x.numero === r.numero);
         if (ja) { msg[k] = `ℹ️ <b>${esc(f.name)}</b>: este relatório já tinha subido (${esc(ja.enviado_por)}, ${new Date(ja.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}). <a href="#" onclick="Financeiro.retAbrir(${ja.id});return false">Abrir</a>`; put(); ultimo = ja.id; continue; }
@@ -844,7 +886,7 @@
         const b = await resp.json().catch(() => null);
         if (!resp.ok) throw new Error((b && (b.message || b.hint)) || resp.status);
         ultimo = b[0].id; _rets.unshift({ id: ultimo, tipo: r.tipo, numero: r.numero, data: r.data, arquivo: f.name, enviado_por: quem(), enviado_em: new Date().toISOString(), total: r.total });
-        msg[k] = `✅ <b>${esc(f.name)}</b>: ${esc(TIPOS_RET[r.tipo])} de ${br(r.data)} — ${r.linhas.length} linhas, ${R$(r.total.pago)} pagos (conferido com o total do relatório). <a href="#" onclick="Financeiro.retAbrir(${ultimo});return false">Abrir</a>`;
+        msg[k] = `✅ <b>${esc(f.name)}</b>: ${esc(nomeRet(r))} de ${br(r.data)} — ${r.linhas.length} linhas, ${R$(r.total.pago)} pagos (conferido com o total do relatório). <a href="#" onclick="Financeiro.retAbrir(${ultimo});return false">Abrir</a>`;
         put();
       } catch (e) { msg[k] = `❌ <b>${esc(f.name)}</b>: ${esc(e.message)}. Nada foi gravado.`; put(); }
     }
@@ -892,13 +934,69 @@
       return { ...o, sit: 'pronto', obs: l.pago > l.valor + 0.02 ? `pago com juros de ${R$(l.pago - l.valor)}` : '' };
     });
   }
+  // ── conferência da planilha "Pagamentos PP" (repasse por contrato) com o Imoview ──
+  // Guess (contrato, vencimento, proprietário) → cobrança do locatário no Imoview do mesmo vencimento → repasse do locador que casa pelo nome.
+  // Valor do Imoview comparado SEM os encargos do atraso (multa, juros e a taxa de adm. sobre eles: planos 146, 147, 6, 7…), porque enquanto o
+  // boleto está aberto no Imoview o repasse inclui a multa; depois da baixa do boleto (encargos zerados) ele volta ao valor do Guess.
+  const ENC_REP = [146, 147, 6, 7, 127, 128, 129];
+  const nomeSim = (a, b) => { const A = new Set(nomeTk(a)), B = new Set(nomeTk(b)); let i = 0; A.forEach(x => { if (B.has(x)) i++; }); return i / Math.max(1, Math.min(A.size, B.size)); };
+  async function classificarPP(ret) {
+    const porAux = new Map(); _ctr.forEach(c => { const a = parseInt(c.codigo_auxiliar, 10); if (a) { if (!porAux.has(a)) porAux.set(a, []); porAux.get(a).push(c.codigo); } });
+    const L = ret.linhas, cts = [...new Set(L.flatMap(l => porAux.get(l.ctr) || []))], vs = L.map(l => l.vencimento).filter(Boolean).sort(), M = new Map();
+    for (let i = 0; i < cts.length; i += 150) (await todos('fin_movimentos', `?select=codigo,contrato,vencimento,pagamento,quitacoes,repasses&contrato=in.(${cts.slice(i, i + 150).join(',')})${LOC}&vencimento=gte.${vs[0]}&vencimento=lte.${vs[vs.length - 1]}`))
+      .forEach(m => { if (!M.has(m.contrato)) M.set(m.contrato, []); M.get(m.contrato).push(m); });
+    const lts = await todos('fin_lotes', `?select=id,situacao&retorno_id=eq.${ret.id}&situacao=neq.cancelado`), noLote = new Map();
+    if (lts.length) (await emLotes(lts.map(x => x.id), 'lote_id,situacao,mensagem,depois')).forEach(i => { if (i.situacao !== 'pulado' && i.situacao !== 'erro') noLote.set(i.depois.chave, i); });
+    return L.map(l => {
+      const o = { l, g: l.ctr, chave: l.doc + '|' + l.prop }, cs = porAux.get(l.ctr) || [];
+      if (l.status && !/^pago$/i.test(l.status)) return { ...o, sit: 'nao_pago', obs: 'status ' + l.status };
+      if (!cs.length) return { ...o, sit: 'sem_ctr', obs: `Guess ${l.ctr} sem contrato ativo no Imoview` };
+      const movs = cs.flatMap(c => M.get(c) || []).filter(m => m.vencimento === l.vencimento);
+      o.ct = (movs[0] || {}).contrato || cs[0];
+      if (movs.length !== 1) return { ...o, sit: 'duas', obs: `${movs.length} cobranças com vencimento ${br(l.vencimento)}` };
+      const m = movs[0], reps = (m.repasses || []).map(p => ({ p, s: nomeSim(p.nome, l.proprietario) })).sort((a, b) => b.s - a.s);
+      if (!reps.length || reps[0].s < 0.5 || (reps[1] && reps[1].s === reps[0].s)) return { ...o, sit: 'sem_loc', obs: 'nenhum locador do Imoview casa com o nome do Guess' };
+      const p = reps[0].p, rec = !!pagoEm(m); o.m = m; o.p = p;
+      o.imv = rec ? +(-Number(p.saldo)).toFixed(2) : +(-soma((p.detalhes || []).filter(d => !ENC_REP.includes(+d.plano)), d => d.valor)).toFixed(2);
+      const li = noLote.get(o.chave);
+      if (p.pagamento) return { ...o, sit: 'baixado', obs: 'repasse pago em ' + br(p.pagamento) + (li ? ` · lote ${li.lote_id}` : '') };
+      if (li) return { ...o, sit: 'lote', obs: `lote ${li.lote_id}: ${(SITI[li.situacao] || [li.situacao])[0]}${li.mensagem ? ' — ' + li.mensagem : ''}` };
+      if (Math.abs(o.imv - l.valor) > 0.02) return { ...o, sit: 'valor', obs: `Imoview ${R$(o.imv)}${rec ? '' : ' (sem multa/juros)'} × Guess ${R$(l.valor)}${rec ? '' : ' · boleto ainda em aberto no Imoview'}` };
+      if (!rec) return { ...o, sit: 'aguarda', obs: 'boleto do locatário ainda em aberto no Imoview — depois da baixa do boleto o valor bate' };
+      return { ...o, sit: 'pronto', obs: '' };
+    });
+  }
+  function renderPP(el, topo) {
+    const { r } = _retAb, cls = _retAb.cls, n = {}; cls.forEach(x => { n[x.sit] = (n[x.sit] || 0) + 1; });
+    const lote = podeCorrigirFinanceiroEmLote(), sel = cls.filter(x => x.sit === 'pronto' && _retAb.marc.has(x.chave)), vis = _retF === 'todos' ? cls : cls.filter(x => x.sit === _retF);
+    const chip = (k, lb, q, cor) => `<button class="btn bsm ${_retF === k ? 'btn-p' : 'btn-o'}" onclick="Financeiro.retFiltro('${k}')" ${cor && _retF !== k ? `style="color:${cor}"` : ''}>${esc(lb)} <b>${q}</b></button>`;
+    const vl = L => R$(soma(L, x => x.l.valor)), manual = cls.length - ['pronto', 'aguarda', 'lote', 'baixado', 'nao_pago'].reduce((s, k) => s + (n[k] || 0), 0);
+    el.innerHTML = cab('Retorno do banco', 'Repasses pagos pelo Guess × repasses em aberto no Imoview') + topo +
+      `<div class="card" style="padding:10px 14px;margin-bottom:12px;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div><b>${cls.length}</b> repasses (${vl(cls)}) pagos em ${br(r.data)}: <b style="color:#047857">${n.pronto || 0}</b> prontos para baixar (${vl(cls.filter(x => x.sit === 'pronto'))})
+          ${n.aguarda ? ` · <b style="color:#1d4ed8">${n.aguarda}</b> aguardam a baixa do boleto` : ''}${n.lote ? ` · ${n.lote} no lote` : ''}${n.baixado ? ` · ${n.baixado} já pagos` : ''}${manual ? ` · <b style="color:#b45309">${manual} para baixar à mão</b>` : ''}</div>
+        ${lote ? `<button class="btn btn-p" ${sel.length ? '' : 'disabled'} onclick="Financeiro.retLote()">Montar lote de baixa de repasse (${sel.length})</button>` : '<span style="font-size:12px;color:#64748b">O lote de baixa é montado pelo Rodrigo ou pelo Nogueira.</span>'}</div>
+      ${n.aguarda ? `<div class="card" style="padding:10px 14px;margin-bottom:12px;font-size:13px;background:#eff6ff;border-color:#bfdbfe">${n.aguarda} repasse(s) ficam prontos quando o boleto do locatário for baixado no Imoview: baixe o retorno de cobrança, depois clique em <b>⟳ Atualizar do Imoview</b> e abra esta planilha de novo.</div>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${chip('todos', 'Todos', cls.length)}${Object.keys(SITP).filter(k => n[k]).map(k => chip(k, SITP[k][0], n[k], SITP[k][1])).join('')}</div>
+      <div class="tw tbl"><table><thead><tr>${lote ? `<th style="width:30px"><input type="checkbox" ${sel.length && sel.length === (n.pronto || 0) ? 'checked' : ''} onchange="Financeiro.retMarcar('*',this.checked)"></th>` : ''}<th>Contrato</th><th>Proprietário</th><th>Vencimento</th><th>Repasse Guess</th><th>Imoview</th><th>Situação</th></tr></thead><tbody>
+      ${vis.length ? vis.map(x => { const l = x.l, c = _ctr.get(x.ct) || {}, s = SITP[x.sit];
+        return `<tr${x.sit === 'pronto' && !_retAb.marc.has(x.chave) ? ' style="opacity:.5"' : ''}>${lote ? `<td>${x.sit === 'pronto' ? `<input type="checkbox" ${_retAb.marc.has(x.chave) ? 'checked' : ''} onchange="Financeiro.retMarcar('${esc(x.chave)}',this.checked)">` : ''}</td>` : ''}
+          <td>${x.ct ? `<a href="#" onclick="Financeiro.ficha(${x.ct});return false"><b>${x.ct}</b></a>` : '—'}<br><small style="color:#64748b">Guess ${esc(l.ctr)}</small></td>
+          <td style="font-size:12px">${esc(l.proprietario)}${l.pct && l.pct !== 100 ? ` <small style="color:#64748b">(${String(l.pct).replace('.', ',')}%)</small>` : ''}${c.endereco ? `<br><small style="color:#64748b">${esc(c.endereco)}</small>` : ''}</td>
+          <td>${br(l.vencimento)}</td><td style="text-align:right"><b>${R$(l.valor)}</b><br><small style="color:#64748b">pago ${br(l.pagamento)}</small></td>
+          <td style="text-align:right">${x.imv != null ? R$(x.imv) : '—'}</td>
+          <td style="font-size:12px">${pill(s[0], s[1], s[2])}${x.obs ? '<br>' + esc(x.obs) : ''}</td></tr>`; }).join('')
+        : `<tr><td colspan="${lote ? 7 : 6}"><div class="empty"><div class="ei">✅</div><p>Nada nesta situação.</p></div></td></tr>`}</tbody></table></div>
+      <div style="font-size:12px;color:#64748b;margin-top:8px">A baixa quita só o repasse daquele proprietário naquele mês (forma e conta do repasse, data do pagamento ao proprietário), e só depois que o boleto do locatário estiver baixado no Imoview. A tarifa de TED (R$ 3,23) que o Guess desconta do proprietário não entra no Imoview.</div>`;
+  }
+
   async function retAbrir(id) {
     const el = document.getElementById('fin-retorno-root'); if (!el) return;
     el.innerHTML = '<div style="padding:20px;color:#94a3b8">Conferindo com o Imoview…</div>';
     try {
       await carregar();
       const [r] = await db.get('fin_retornos', `?select=*&id=eq.${+id}`); if (!r) { toast('Retorno não encontrado.', 'err'); return retorno(); }
-      _retAb = { r, cls: r.tipo === 'cobranca' ? await classificar(r) : null, marc: new Set() };
+      _retAb = { r, cls: r.tipo === 'cobranca' ? await classificar(r) : ehPP(r) ? await classificarPP(r) : null, marc: new Set() };
       if (_retAb.cls) _retAb.cls.forEach(x => { if (x.sit === 'pronto') _retAb.marc.add(x.chave); });
       _retF = _retAb.cls && _retAb.cls.some(x => x.sit === 'pronto') ? 'pronto' : 'todos';
       renderRet();
@@ -908,14 +1006,15 @@
     const el = document.getElementById('fin-retorno-root'); if (!el || !_retAb) return;
     const { r } = _retAb, t = r.total || {}, quando = new Date(r.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
     const topo = `<div class="card" style="padding:12px 14px;margin-bottom:12px;font-size:13px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <div><b>${esc(TIPOS_RET[r.tipo])}</b>${r.tipo === 'cobranca' ? ` nº ${esc(r.numero)}` : ''} · ${br(r.data)} · enviado por ${esc(r.enviado_por)} em ${quando}<br>
+        <div><b>${esc(nomeRet(r))}</b>${r.tipo === 'cobranca' ? ` nº ${esc(r.numero)}` : ''} · ${br(r.data)} · enviado por ${esc(r.enviado_por)} em ${quando}<br>
           <span style="color:#047857">✓ leitura conferida com o total do relatório</span>: ${t.linhas} linhas · ${R$(t.pago)} pagos</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start"><button class="btn btn-o bsm" onclick="Financeiro.retorno()">← Retornos</button>
           <button class="btn btn-o bsm" onclick="Financeiro.retCsv()">Planilha</button>
           ${podeCorrigirFinanceiroEmLote() ? `<button class="btn btn-o bsm" onclick="Financeiro.retExcluir(${r.id})">Excluir este envio</button>` : ''}</div></div>`;
+    if (ehPP(r)) return renderPP(el, topo);
     if (r.tipo === 'repasse') {
       el.innerHTML = cab('Retorno do banco', 'Pagamentos de repasse feitos pelo Guess') + topo +
-        `<div class="card" style="padding:10px 14px;margin-bottom:12px;font-size:13px;background:#fffbeb;border-color:#fde68a">A baixa dos repasses no Imoview ainda não é automática: este relatório traz <b>um TED por proprietário</b>, somando vários contratos, e não diz quais contratos e meses entram em cada pagamento. Pedimos ao Guess o relatório de repasse por contrato.</div>
+        `<div class="card" style="padding:10px 14px;margin-bottom:12px;font-size:13px;background:#fffbeb;border-color:#fde68a">Este PDF fica só como registro: ele traz <b>um TED por proprietário</b>, somando vários contratos. Para baixar os repasses no Imoview, suba a planilha <b>“Pagamentos PP”</b> do Guess (repasse por contrato) do mesmo dia.</div>
         <div class="tw tbl"><table><thead><tr><th>Documento</th><th>Proprietário</th><th>Banco</th><th>Modalidade</th><th>Pagamento</th><th>Valor</th><th>Mensagem</th></tr></thead><tbody>
         ${r.linhas.map(l => `<tr><td style="font-size:12px">${esc(l.doc)}</td><td>${esc(l.proprietario)}</td><td>${esc(l.banco)}</td><td style="font-size:12px">${esc(l.modalidade)}</td><td>${br(l.pagamento)}</td><td style="text-align:right">${R$(l.valor)}</td><td style="font-size:12px">${esc(l.mensagem)}</td></tr>`).join('')}</tbody></table></div>`;
       return;
@@ -963,17 +1062,23 @@
   }
   async function retLote() {
     if (!_retAb || !podeCorrigirFinanceiroEmLote()) return;
-    const { r } = _retAb, sel = _retAb.cls.filter(x => x.sit === 'pronto' && _retAb.marc.has(x.chave));
-    if (!sel.length || !confirm(`Montar o lote de baixa com ${sel.length} pagamento(s) (${R$(soma(sel, x => x.l.pago))})? Ele fica como rascunho para você conferir e aprovar.`)) return;
+    const { r } = _retAb, sel = _retAb.cls.filter(x => x.sit === 'pronto' && _retAb.marc.has(x.chave)), pp = ehPP(r);
+    const total = soma(sel, x => pp ? x.l.valor : x.l.pago);
+    if (!sel.length || !confirm(`Montar o lote de baixa ${pp ? 'de repasse ' : ''}com ${sel.length} ${pp ? 'repasse(s)' : 'pagamento(s)'} (${R$(total)})? Ele fica como rascunho para você conferir e aprovar.`)) return;
     try {
       const resp = await db._fetch(SBU + '/rest/v1/fin_lotes?select=id', { method: 'POST', headers: { Prefer: 'return=representation' },
-        body: JSON.stringify({ tipo: 'baixa_boleto', titulo: `Baixa do retorno ${r.numero} (${br(r.data)}) — ${sel.length} boletos`, criado_por: quem(), retorno_id: r.id }) });
+        body: JSON.stringify(pp ? { tipo: 'baixa_repasse', titulo: `Repasses pagos pelo Guess em ${br(r.data)} — ${sel.length} repasses`, criado_por: quem(), retorno_id: r.id }
+          : { tipo: 'baixa_boleto', titulo: `Baixa do retorno ${r.numero} (${br(r.data)}) — ${sel.length} boletos`, criado_por: quem(), retorno_id: r.id }) });
       const b = await resp.json().catch(() => null); if (!resp.ok) throw new Error((b && b.message) || resp.status);
       const id = b[0].id;
-      const itens = sel.map(x => ({ lote_id: id, contrato: x.m.contrato,
-        antes: { movimento: x.m.codigo, vencimento: x.l.vencimento, base: x.base, doc: x.l.doc, nn: x.l.nn },
-        depois: { chave: x.chave, valor_pago: x.l.pago, data: x.l.credito || x.l.pagto, juros: +Math.max(0, x.l.pago - x.l.valor).toFixed(2) },
-        motivo: `Baixa pelo retorno do banco nº ${r.numero}` }));
+      const itens = pp
+        ? sel.map(x => ({ lote_id: id, contrato: x.m.contrato,
+            antes: { movimento: x.m.codigo, cliente: x.p.cliente, vencimento: x.l.vencimento, valor: x.imv, doc: x.l.doc, prop_guess: x.l.prop },
+            depois: { chave: x.chave, valor_pago: x.l.valor, data: x.l.pagamento }, motivo: `Repasse pago pelo Guess em ${br(r.data)}` }))
+        : sel.map(x => ({ lote_id: id, contrato: x.m.contrato,
+            antes: { movimento: x.m.codigo, vencimento: x.l.vencimento, base: x.base, doc: x.l.doc, nn: x.l.nn },
+            depois: { chave: x.chave, valor_pago: x.l.pago, data: x.l.credito || x.l.pagto, juros: +Math.max(0, x.l.pago - x.l.valor).toFixed(2) },
+            motivo: `Baixa pelo retorno do banco nº ${r.numero}` }));
       const r2 = await db._fetch(SBU + '/rest/v1/fin_lote_itens', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(itens) });
       if (!r2.ok) { await db._fetch(SBU + '/rest/v1/fin_lotes?id=eq.' + id, { method: 'DELETE' }); throw new Error('itens não gravados (' + r2.status + ')'); }
       toast(`Lote ${id} montado como rascunho. Confira e aprove.`, 'ok');
@@ -987,7 +1092,10 @@
   }
   function retCsv() {
     if (!_retAb) return; const { r } = _retAb, q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', n2 = v => v == null ? '' : String(v).replace('.', ',');
-    const linhas = r.tipo === 'repasse'
+    const linhas = ehPP(r)
+      ? [['Documento', 'Contrato Guess', 'Contrato Imoview', 'Cód. proprietário Guess', 'Proprietário', '% sócio', 'Vencimento', 'Aluguel', 'Adm.', 'Acréscimo', 'Desconto', 'Repasse Guess', 'Pago ao proprietário', 'Imoview', 'Situação', 'Observação']].concat((_retAb.cls || []).map(x => { const l = x.l;
+          return [l.doc, l.ctr, x.ct || '', l.prop, l.proprietario, n2(l.pct), br(l.vencimento), n2(l.aluguel), n2(l.adm), n2(l.acrescimo), n2(l.desconto), n2(l.valor), br(l.pagamento), x.imv != null ? n2(x.imv) : '', SITP[x.sit][0], x.obs]; }))
+      : r.tipo === 'repasse'
       ? [['Documento', 'Proprietário', 'Banco', 'Modalidade', 'Pagamento', 'Valor', 'Mensagem']].concat(r.linhas.map(l => [l.doc, l.proprietario, l.banco, l.modalidade, br(l.pagamento), n2(l.valor), l.mensagem]))
       : [['Documento', 'Nosso número', 'Locatário', 'Vencimento', 'Valor', 'Crédito', 'Pago', 'Ocorrência', 'Contrato Imoview', 'Guess', 'Imoview (sem multa/juros)', 'Situação', 'Observação']].concat(r.linhas.map(l => {
           const x = l.oc === '6' && (_retAb.cls || []).find(c => c.l === l);

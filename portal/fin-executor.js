@@ -4,14 +4,15 @@
 // tela do Imoview — o mesmo caminho que a pessoa faria à mão. Antes de gravar, confere que o Imoview ainda está como o portal viu
 // (se mudou, PULA e avisa). Nada é gravado sem conferir; a sessão é a do Imoview aberto (o executor não pede nem vê senha).
 // Tipos: reajuste_data (Ações → Alterar datas → só a data do próximo reajuste);
-//        baixa_boleto (30/11: quita a cobrança do locatário pelo retorno do banco — mesma rotina das baixas de 18 e 25/11).
+//        baixa_boleto (30/11: quita a cobrança do locatário pelo retorno do banco — mesma rotina das baixas de 18 e 25/11);
+//        baixa_repasse (30/11: quita o repasse do proprietário pela planilha Pagamentos PP do Guess).
 (function () {
   'use strict';
   if (window.NSPX) { window.NSPX.mostrar(); return; }
   const TESTE = location.hostname === 'localhost';   // só para o teste local do executor
   if (!TESTE && !/(^|\.)imoview\.com\.br$/.test(location.hostname)) { alert('Abra o Imoview (app.imoview.com.br), entre com o seu usuário e clique de novo no favorito.'); return; }
   const FN = TESTE ? '/fn' : 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-lote';
-  const VERSAO = '2026-11-30a';
+  const VERSAO = '2026-11-30b';
 
   // espera que não dorme em aba de fundo (o navegador atrasa setTimeout em abas escondidas)
   const wk = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' })));
@@ -118,16 +119,38 @@
       error: x => rej(new Error(url + ' ' + x.status + ' ' + String(x.responseText || '').replace(/<[^>]+>/g, ' ').slice(0, 200))) }));
   }
   // cobranças EM ABERTO do locatário (OpcaoAnalitica=1) de um contrato
-  const FILTRO = c => 'CodigoUnidade=0&CodigoContrato=' + c + '&SituacaoContrato=0&RepasseBloqueado=0&Periodo=0&TipoMovimento=0&Modulo=2&FormaQuitacao=0&CodigoConta=0&FormaRecebimento=0&FormaRepasse=0&PeriodoRecebidoEm=0&PeriodoRepasseEm=0&AluguelGarantido=0&StatusContrato=0&ConsiderarAtrasados=false&PadraoContrato=0&OpcaoQuitacao=0&OpcaoMovimentoContaExtra=0&SomenteTaxasRecebidas=false&CodigoContaRecebido=0&FormaGarantiaContrato=0&CodigoResponsavelContrato=0&TipoLocatario=0&TipoContaRepasse=0&TipoLocador=0&SituacaoMovimento=1&CodigoCarteiraBoleto=0&CodigoCarteiraTransferencia=0&CodigoBarras=0&OpcaoAnalitica=1&Ordenacao=5';
-  async function abertosLocatario(c) {
+  const FILTRO = (c, op) => 'CodigoUnidade=0&CodigoContrato=' + c + '&SituacaoContrato=0&RepasseBloqueado=0&Periodo=0&TipoMovimento=0&Modulo=2&FormaQuitacao=0&CodigoConta=0&FormaRecebimento=0&FormaRepasse=0&PeriodoRecebidoEm=0&PeriodoRepasseEm=0&AluguelGarantido=0&StatusContrato=0&ConsiderarAtrasados=false&PadraoContrato=0&OpcaoQuitacao=0&OpcaoMovimentoContaExtra=0&SomenteTaxasRecebidas=false&CodigoContaRecebido=0&FormaGarantiaContrato=0&CodigoResponsavelContrato=0&TipoLocatario=0&TipoContaRepasse=0&TipoLocador=0&SituacaoMovimento=1&CodigoCarteiraBoleto=0&CodigoCarteiraTransferencia=0&CodigoBarras=0&OpcaoAnalitica=' + (op || 1) + '&Ordenacao=5';
+  // op 1 = locatário (TipoEnvolvido 1) · op 6 = repasses aos locadores (TipoEnvolvido 2, mesmo CodigoMovimento da cobrança)
+  async function abertos(c, op) {
     let all = [];
-    for (let p = 1; p < 20; p++) { const j = await getJ('/Movimento/CarregarRegistros?' + FILTRO(c) + '&Pagina=' + p); const L = (j && j.Lista) || [];
+    for (let p = 1; p < 20; p++) { const j = await getJ('/Movimento/CarregarRegistros?' + FILTRO(c, op) + '&Pagina=' + p); const L = (j && j.Lista) || [];
       all = all.concat(L); if (!L.length || all.length >= (j.TotalRegistros || 0)) break; }
-    return all.filter(x => x.TipoEnvolvido == 1 && String(x.CodigoContrato || c) === String(c));
+    return all.filter(x => String(x.CodigoContrato || c) === String(c));
   }
+  const abertosLocatario = async c => (await abertos(c, 1)).filter(x => x.TipoEnvolvido == 1);
 
   // ── tipos de correção ─────────────────────────────────────────
   const H = {
+    // Baixa de repasse pela planilha "Pagamentos PP" do Guess: só se a cobrança do locatário daquele vencimento JÁ estiver quitada no Imoview;
+    // acha o repasse em aberto do locador (mesmo cliente e vencimento), confere valor = Guess e quita (forma 7, conta 2, data do pagamento).
+    async baixa_repasse(it) {
+      const a = it.antes || {}, d = it.depois || {}, venc = br(a.vencimento), dataQ = br(d.data), valor = +d.valor_pago;
+      if (!venc || !dataQ || !(valor > 0) || !a.cliente) return { situacao: 'erro', mensagem: 'item incompleto' };
+      if ((await abertosLocatario(it.contrato)).some(x => x.DataVencimento === venc)) return { situacao: 'pulado', mensagem: `o boleto do locatário de ${venc} ainda está em aberto no Imoview; baixe o boleto antes` };
+      const doMes = async () => (await abertos(it.contrato, 6)).filter(x => x.TipoEnvolvido == 2 && String(x.CodigoCliente) === String(a.cliente) && (x.DataVencimento === venc || String(x.CodigoMovimento) === String(a.movimento)));
+      let r = await doMes();
+      if (r.length > 1) r = r.filter(x => String(x.CodigoMovimento) === String(a.movimento));
+      if (!r.length) return { situacao: 'pulado', mensagem: `repasse de ${venc} não está em aberto no Imoview (já pago?)` };
+      if (r.length > 1) return { situacao: 'pulado', mensagem: `mais de um repasse em aberto de ${venc} para este proprietário` };
+      const rp = r[0];
+      if (!(rp.Valor < 0)) return { situacao: 'pulado', mensagem: 'repasse com saldo devedor do proprietário; nada gravado' };
+      if (Math.abs(-rp.Valor - valor) > 0.02) return { situacao: 'pulado', mensagem: `repasse no Imoview ${fmt(-rp.Valor)} ≠ Guess ${fmt(valor)}; nada gravado` };
+      await post('Movimento/Quitar', { DataQuitacao: dataQ, Movimentos: [{ CodigoMovimento: String(rp.CodigoMovimento), CodigoCliente: String(rp.CodigoCliente), TipoEnvolvido: '2' }],
+        Quitacoes: [{ FormaQuitacao: '7', ValorQuitacao: brv(valor), CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: null, ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
+          ChequeNumeroContaQuitacao: null, ChequeNumeroQuitacao: null, NumeroParcelasQuitacao: null, InformacoesComplementaresQuitacao: null }], QuitacaoManualComCancelamento: false });
+      if ((await doMes()).some(x => String(x.CodigoMovimento) === String(rp.CodigoMovimento))) return { situacao: 'erro', mensagem: 'mandei quitar, mas o repasse continua em aberto' };
+      return { situacao: 'ok', mensagem: `repasse de ${venc}: quitado ${fmt(valor)} em ${dataQ}` };
+    },
     // Baixa de boleto pelo retorno do banco: acha a cobrança EM ABERTO do locatário com o vencimento do boleto, confere que o valor do mês
     // (sem multa/juros/correção) = valor do boleto, zera os encargos (ou põe os juros cobrados pelo banco), confere total = valor pago e
     // quita (forma Boleto, conta 2, data do crédito). Relê para confirmar que saiu de "em aberto". O repasse não é mexido.
