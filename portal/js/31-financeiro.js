@@ -54,7 +54,7 @@
 
   // ── estado ─────────────────────────────────────────────────────
   let _ctr = new Map(), _alertas = [], _trat = {}, _sync = {}, _carregado = 0, _gCarga = null;
-  const _f = { grupo: '', grav: '', tipo: '', situ: 'abertos', busca: '' };
+  const _f = { grupo: '', grav: '', tipo: '', situ: 'abertos', busca: '', ctrs: null, ctrsLb: '' };   // ctrs = chaves de pendência de um recorte vindo do Painel (ex.: boletos da próxima remessa)
   async function carregar(forcar) {
     if (!forcar && Date.now() - _carregado < 60e3 && _ctr.size) return;
     const [ctr, al, tr, sy] = await Promise.all([
@@ -122,30 +122,46 @@
       const hoje = hojeS(), mes = hoje.slice(0, 7), d30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
       const ini = mes + '-01', fim = new Date(+mes.slice(0, 4), +mes.slice(5, 7), 0).toISOString().slice(0, 10);
       const ini2 = new Date(+mes.slice(0, 4), +mes.slice(5, 7) - 3, 1).toISOString().slice(0, 10);   // repasses atrasados de boletos anteriores
-      const mov = await todos('fin_movimentos', `?select=vencimento,pagamento,saldo,tipo_cliente,quitacoes,repasses&vencimento=gte.${ini2}&vencimento=lte.${d30 > fim ? d30 : fim}`);
+      const mov = await todos('fin_movimentos', `?select=contrato,vencimento,pagamento,saldo,tipo_cliente,quitacoes,repasses&vencimento=gte.${ini2}&vencimento=lte.${d30 > fim ? d30 : fim}`);
       const loc = mov.filter(m => /^locat/i.test(m.tipo_cliente));
-      const aVencer = loc.filter(m => !m.pagamento && m.vencimento >= hoje && m.vencimento <= d30);
-      const recebMes = loc.filter(m => m.vencimento >= ini2).flatMap(m => m.quitacoes || []).filter(q => q.data && q.data.slice(0, 7) === mes).reduce((s, q) => s + (q.valor || 0), 0);
+      const dia = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
       // repasse no Imoview: saldo NEGATIVO = valor que o proprietário recebe; "a pagar" = locatário já pagou e o repasse não saiu
       const pagou = m => m.pagamento || (m.quitacoes || []).some(q => q.data);
       const repPend = loc.filter(pagou).flatMap(m => m.repasses || []).filter(r => !r.pagamento && (r.saldo || 0) < 0);
-      const repAtras = repPend.filter(r => r.vencimento && r.vencimento < hoje);
+      // (30/11) "parado" = locatário pagou há mais de 10 dias e o repasse segue aberto no Imoview (ou não foi pago, ou foi pago e não baixado)
+      const pagoEmM = m => m.pagamento || (m.quitacoes || []).map(q => q.data).filter(Boolean).sort().pop() || '';
+      const d10a = new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10);
+      const repParado = loc.filter(m => pagou(m) && String(pagoEmM(m)).slice(0, 10) < d10a).flatMap(m => m.repasses || []).filter(r => !r.pagamento && (r.saldo || 0) < 0);
       const abertos = _alertas.filter(a => situ(a) !== 'ignorado');
+      // (30/11) Painel = só o que pede ação hoje. "A receber" e "Recebido" ficam nos Relatórios.
+      // boletos da próxima remessa: cobrança do locatário em aberto vencendo nos próximos 10 dias, em contrato com pendência que mexe no boleto
+      const d10 = dia(10), prox = loc.filter(m => !pagou(m) && m.vencimento >= hoje && m.vencimento <= d10);
+      const proxMes = {}; prox.forEach(m => { (proxMes[m.contrato] = proxMes[m.contrato] || new Set()).add(m.vencimento.slice(0, 7)); });
+      const BOL_GUESS = ['guess_aluguel', 'guess_bonif', 'guess_dia'];
+      const remessa = abertos.filter(a => proxMes[a.contrato] && (a.grupo === 'boleto' ? proxMes[a.contrato].has(a.competencia) : BOL_GUESS.includes(a.tipo)));
+      const remCtrs = [...new Set(remessa.map(a => a.contrato))];
+      _remessa = { chaves: remessa.map(a => a.chave), n: remCtrs.length };
+      // locatários em atraso: cobrança vencida há mais de 5 dias (até 3 meses atrás) sem pagamento no Imoview
+      const d5 = dia(-5), atraso = loc.filter(m => !pagou(m) && m.vencimento < d5 && (m.saldo || 0) > 0);
+      const atrCtrs = new Set(atraso.map(m => m.contrato));
+      const pagoGuess = new Set(abertos.filter(a => a.tipo === 'guess_pago_aberto').map(a => a.contrato));
+      const atrGuess = [...atrCtrs].filter(c => pagoGuess.has(c)).length;
+      const altas = abertos.filter(a => a.gravidade === 3);
       const kpi = (cor, lb, v, sub, on) => `<div class="sc" style="cursor:${on ? 'pointer' : 'default'}" ${on ? `onclick="${on}"` : ''}><div class="sa" style="background:${cor}"></div><div class="sl">${lb}</div><div class="sv">${v}</div>${sub ? `<div style="font-size:12px;color:#64748b">${sub}</div>` : ''}</div>`;
       const porGrupo = g => abertos.filter(a => a.grupo === g);
       el.innerHTML = cab('Financeiro', 'Imoview em uma tela: conferência antes da remessa, controles da carteira e ficha do contrato') +
-        `<div class="sg">${kpi('#1d4ed8', 'A receber em 30 dias', R$(aVencer.reduce((s, m) => s + (m.saldo || 0), 0)), aVencer.length + ' cobranças', "Financeiro.relAbrir('receber')")}
-          ${kpi('#16a34a', 'Recebido no mês', R$(recebMes), 'baixas com data neste mês', "Financeiro.relAbrir('recebido')")}
-          ${kpi('#047857', 'Repasses a pagar', R$(repPend.reduce((s, r) => s - (r.saldo || 0), 0)), repPend.length + ' com o locatário já pago' + (repAtras.length ? ` · <b style="color:#b91c1c">${repAtras.length} vencidos</b>` : ''), "Financeiro.relAbrir('repasses')")}
-          ${kpi('#b91c1c', 'Pendências', abertos.length, abertos.filter(a => a.gravidade === 3).length + ' de gravidade alta', "goTo('fin-conferencia')")}</div>
+        `<div class="sg">${kpi('#b91c1c', 'Repasses em aberto', repPend.length, `${R$(repPend.reduce((s, r) => s - (r.saldo || 0), 0))} · locatário já pagou` + (repParado.length ? ` · <b style="color:#b91c1c">${repParado.length} há mais de 10 dias</b>` : '') + '<br>Pagar ou, se já saiu, dar baixa no Imoview', "Financeiro.relAbrir('repasses')")}
+          ${kpi('#1d4ed8', 'Boletos para conferir antes da remessa', remCtrs.length, `contratos com pendência no boleto e vencimento até ${br(d10)}`, "Financeiro.filtrarRemessa()")}
+          ${kpi('#7c3aed', 'Pendências altas', altas.length, `de ${abertos.length} pendências abertas · tratar primeiro`, "Financeiro.filtrar({grupo:'',tipo:'',grav:'3',ctrs:null,ctrsLb:''});goTo('fin-conferencia')")}
+          ${kpi('#b45309', 'Cobranças vencidas em aberto', atrCtrs.size, `contratos · ${R$(atraso.reduce((s, m) => s + (m.saldo || 0), 0))} vencido há mais de 5 dias (últimos 3 meses)` + (atrGuess ? ` · ${atrGuess} com mês pago só no Guess` : '') + '<br>Se já foi pago, dar baixa no Imoview; se não, cobrar')}</div>
         <div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700;margin-bottom:8px">Conferência por assunto</div>
           ${Object.entries(GRUPOS).map(([g, [lb, cor, fundo]]) => { const L = porGrupo(g); const tipos = {}; L.forEach(a => { tipos[a.tipo] = (tipos[a.tipo] || 0) + 1; });
             const nomes = {}; L.forEach(a => { nomes[a.tipo] = nomeTipo(a.tipo, a); });
-            return `<div style="padding:8px 0;border-top:1px solid #f1f5f9"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="Financeiro.filtrar({grupo:'${g}',tipo:''});goTo('fin-conferencia')">
+            return `<div style="padding:8px 0;border-top:1px solid #f1f5f9"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="Financeiro.filtrar({grupo:'${g}',tipo:'',grav:'',ctrs:null,ctrsLb:''});goTo('fin-conferencia')">
               <span>${pill(lb, cor, fundo)} <b>${L.length}</b> pendência(s)</span><span style="font-size:12px;color:#64748b">ver →</span></div>
-              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${Object.keys(nomes).map(t => `<a href="#" style="font-size:12px" onclick="Financeiro.filtrar({grupo:'${g}',tipo:'${t}'});goTo('fin-conferencia');return false">${esc(nomes[t])} (${tipos[t]})</a>`).join(' · ')}</div></div>`; }).join('')}
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${Object.keys(nomes).map(t => `<a href="#" style="font-size:12px" onclick="Financeiro.filtrar({grupo:'${g}',tipo:'${t}',grav:'',ctrs:null,ctrsLb:''});goTo('fin-conferencia');return false">${esc(nomes[t])} (${tipos[t]})</a>`).join(' · ')}</div></div>`; }).join('')}
         </div>
-        <div style="font-size:12px;color:#64748b;margin-top:10px">${_ctr.size} contratos ativos no Imoview. Os números de recebimento e repasse refletem o que está baixado no Imoview (pagamentos feitos só no Guess não aparecem).${_gCarga ? ` Comparação com o Guess: posição de ${br(_gCarga.dados_ate)} (último backup carregado).` : ''}</div>`;
+        <div style="font-size:12px;color:#64748b;margin-top:10px">${_ctr.size} contratos ativos no Imoview. Repasses e atrasos refletem o que está baixado no Imoview (pagamentos feitos só no Guess não aparecem). A receber e recebido do mês: menu Relatórios.${_gCarga ? ` Comparação com o Guess: posição de ${br(_gCarga.dados_ate)} (último backup carregado).` : ''}</div>`;
     } catch (e) { el.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; }
   }
 
@@ -166,6 +182,7 @@
       if (_f.grupo && a.grupo !== _f.grupo) return false;
       if (_f.grav && String(a.gravidade) !== _f.grav) return false;
       if (_f.tipo && a.tipo !== _f.tipo) return false;
+      if (_f.ctrs && !_f.ctrs.includes(a.chave)) return false;
       if (q) { const c = _ctr.get(a.contrato) || {}; return [a.contrato || '', c.codigo_auxiliar, a.guess, c.endereco, c.locatario_nome, a.titulo, a.detalhe].some(v => String(v || '').toLowerCase().includes(q)); }
       return true;
     });
@@ -179,7 +196,8 @@
     const mostra = L.slice(0, 400);
     el.innerHTML = cab('Conferência', 'O que parece errado no Imoview antes de virar boleto ou repasse. Cada pendência traz como corrigir; marque como corrigido ou ignore com motivo.' + (_gCarga ? ` Guess × Imoview: Guess na posição de ${br(_gCarga.dados_ate)}.` : '')) +
       `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">${chip('grupo', '', 'Todos')}${Object.entries(GRUPOS).map(([g, [lb]]) => chip('grupo', g, lb)).join('')}
-        <span style="width:10px"></span>${chip('grav', '', 'Qualquer gravidade')}${chip('grav', '3', 'Alta')}${chip('grav', '2', 'Média')}${chip('grav', '1', 'Info')}</div>
+        <span style="width:10px"></span>${chip('grav', '', 'Qualquer gravidade')}${chip('grav', '3', 'Alta')}${chip('grav', '2', 'Média')}${chip('grav', '1', 'Info')}
+        ${_f.ctrs ? `<button class="btn btn-p bsm" title="Tirar o recorte" onclick="Financeiro.filtrar({ctrs:null,ctrsLb:''})">${esc(_f.ctrsLb)} ✕</button>` : ''}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
         <select class="fc" style="max-width:340px;padding:6px 8px;font-size:13px" onchange="Financeiro.filtrar({tipo:this.value})"><option value="">Todos os tipos de pendência</option>${Object.entries(tipos).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => `<option value="${k}" ${_f.tipo === k ? 'selected' : ''}>${esc(v.t)} (${v.n})</option>`).join('')}</select>
         <select class="fc" style="max-width:170px;padding:6px 8px;font-size:13px" onchange="Financeiro.filtrar({situ:this.value})">${[['abertos', 'Em aberto'], ['corrigidos', 'Marcados como corrigidos'], ['ignorados', 'Ignorados'], ['todos', 'Todos']].map(([v, l]) => `<option value="${v}" ${_f.situ === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -200,6 +218,8 @@
       <div style="font-size:12px;color:#64748b;margin-top:8px">"✓ Corrigi" some sozinho na próxima atualização se o Imoview confirmar a correção; se continuar aparecendo, fica marcado em laranja. "Ignorar" é para o que está certo assim (ex.: desconto combinado) — informe o motivo.</div>`;
   }
   function filtrar(o) { Object.assign(_f, o); renderConf(); }
+  let _remessa = { chaves: [], n: 0 };
+  function filtrarRemessa() { Object.assign(_f, { grupo: '', tipo: '', grav: '', situ: 'abertos', ctrs: _remessa.chaves.slice(), ctrsLb: `Próxima remessa (${_remessa.n} contratos)` }); goTo('fin-conferencia'); renderConf(); }
   let _tb; function buscar(v) { _f.busca = v; clearTimeout(_tb); _tb = setTimeout(() => { renderConf(); const i = document.querySelector('#fin-conferencia-root input.fc'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }, 250); }
   async function tratar(chave, situacao) {
     let motivo = '';
@@ -693,6 +713,6 @@
     const ativa = document.querySelector('.page.active'); const id = ativa && ativa.id;
     if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
   }
-  window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir,
+  window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, filtrarRemessa, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir,
     lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv };
 })();
