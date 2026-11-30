@@ -4,7 +4,7 @@
 // Dados (função falcaovaz financeiro-sync-background, 4x/dia + botão "Atualizar agora"):
 //   fin_contratos (contratos ativos), fin_movimentos (cobranças e repasses, 12 meses para trás até 3 à frente),
 //   fin_alertas (conferência), fin_tratativas (ignorar/corrigido pelo financeiro), fin_sync (situação da última atualização).
-// Páginas: fin-painel · fin-conferencia · fin-ficha
+// Páginas: fin-painel · fin-conferencia · fin-ficha · fin-relatorios · fin-retorno (30/11) · fin-lotes
 // ═══════════════════════════════════════════════════════════════
 (function () {
   'use strict';
@@ -527,7 +527,15 @@
     reajuste_data: { nome: 'Data do próximo reajuste', pronto: true, desc: 'Ações → Alterar datas → só a data do próximo reajuste. O executor confere a data atual antes de gravar.' },
     bonificacao: { nome: 'Bonificação (desconto)', pronto: false }, taxa_adm: { nome: 'Taxa de administração', pronto: false },
     repasse_ted: { nome: 'Forma de repasse → TED', pronto: false }, linha_dup: { nome: 'Linha repetida no boleto', pronto: false },
+    // 30/11: montado na tela "Retorno do banco" (não pelo botão Novo lote)
+    baixa_boleto: { nome: 'Baixa de boletos (retorno do banco)', pronto: true, viaRetorno: true, desc: 'Quita a cobrança do locatário no Imoview com o valor e a data do crédito do retorno do banco. Encargos do Imoview zerados (pago em dia) ou = juros cobrados pelo banco. O repasse não é mexido.' },
   };
+  // antes → depois de cada item, em texto (tela do lote e planilha)
+  const AD = {
+    reajuste_data: i => [br(i.antes.data_proximo_reajuste), br(i.depois.data_proximo_reajuste)],
+    baixa_boleto: i => [`Venc. ${br(i.antes.vencimento)} · ${R$(i.antes.base)} em aberto`, `Pago ${R$(i.depois.valor_pago)} em ${br(i.depois.data)}${+i.depois.juros > 0 ? ` (juros ${R$(i.depois.juros)})` : ''}`],
+  };
+  const adTxt = (tipo, i) => (AD[tipo] || AD.reajuste_data)(i);
   const SITL = { rascunho: ['Rascunho', '#475569', '#f1f5f9'], aprovado: ['Aprovado', '#1d4ed8', '#dbeafe'], executando: ['Executando', '#b45309', '#fef3c7'], concluido: ['Concluído', '#047857', '#d1fae5'], cancelado: ['Cancelado', '#64748b', '#f1f5f9'] };
   const SITI = { pendente: ['Pendente', '#475569', '#f1f5f9'], ok: ['Gravado', '#047857', '#d1fae5'], erro: ['Erro', '#b91c1c', '#fee2e2'], pulado: ['Pulado', '#b45309', '#fef3c7'] };
   const EXEC_URL = 'https://novasp.netlify.app/fin-executor.js';
@@ -552,11 +560,13 @@
     try { await carregar(); _lotes = await todos('fin_lotes', '?select=id,tipo,titulo,situacao,criado_por,criado_em,aprovado_por,aprovado_em,executado_por,inicio,fim,resumo&order=id.desc'); }
     catch (e) { el.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; return; }
     _loteAb = null; _novo = null; renderLotes();
+    if (_abrirLote) { const x = _abrirLote; _abrirLote = null; loteAbrir(x); }   // vindo do Retorno do banco
   }
+  let _abrirLote = null;
   function renderLotes() {
     const el = document.getElementById('fin-lotes-root'); if (!el) return;
     el.innerHTML = cab('Correção em lote', 'Monte o lote, confira o antes → depois, aprove e execute no Imoview. Só Rodrigo e Nogueira.') +
-      `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(TIPOS_LOTE).map(([k, t]) => t.pronto
+      `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(TIPOS_LOTE).map(([k, t]) => t.viaRetorno ? `<button class="btn btn-o bsm" onclick="goTo('fin-retorno')">${esc(t.nome)} → Retorno do banco</button>` : t.pronto
           ? `<button class="btn btn-p bsm" onclick="Financeiro.loteNovo('${k}')">＋ Novo lote: ${esc(t.nome)}</button>`
           : `<button class="btn btn-o bsm" disabled title="Ainda não programado — entra depois de testado">${esc(t.nome)} (em breve)</button>`).join('')}
         <button class="btn btn-o bsm" onclick="Financeiro.loteComo()">Como executar no Imoview</button></div>
@@ -676,7 +686,7 @@
         ${itens.map(i => { const c = _ctr.get(i.contrato) || {}, si = SITI[i.situacao] || SITI.pendente;
           return `<tr><td><a href="#" onclick="Financeiro.ficha(${i.contrato});return false"><b>${i.contrato}</b></a>${c.codigo_auxiliar ? `<br><small style="color:#64748b">Guess ${esc(c.codigo_auxiliar)}</small>` : ''}</td>
             <td style="font-size:12px">${esc(c.endereco || '')}<br><small style="color:#64748b">${esc(c.locatario_nome || '')}</small></td>
-            <td>${br(i.antes.data_proximo_reajuste)}</td><td><b>${br(i.depois.data_proximo_reajuste)}</b></td>
+            <td style="font-size:12px">${esc(adTxt(l.tipo, i)[0])}</td><td style="font-size:12px"><b>${esc(adTxt(l.tipo, i)[1])}</b></td>
             <td style="font-size:12px">${pill(si[0], si[1], si[2])}${i.mensagem ? '<br>' + esc(i.mensagem) : ''}${confirma(i)}</td></tr>`; }).join('')}</tbody></table></div>
         ${l.situacao === 'rascunho' ? '<div style="font-size:12px;color:#64748b;margin-top:8px">Depois de aprovado, o lote não muda mais. Para alterar, exclua o rascunho e monte outro.</div>' : ''}`;
     } catch (e) { toast('Erro: ' + e.message, 'err'); }
@@ -703,16 +713,295 @@
   function loteCsv() {
     if (!_loteAb) return; const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const linhas = [['Lote', 'Contrato', 'Guess', 'Imóvel', 'Locatário', 'Antes', 'Depois', 'Situação', 'Mensagem', 'Executado em']].concat(_loteAb.itens.map(i => { const c = _ctr.get(i.contrato) || {};
-      return [_loteAb.l.id, i.contrato, c.codigo_auxiliar, c.endereco, c.locatario_nome, br(i.antes.data_proximo_reajuste), br(i.depois.data_proximo_reajuste), (SITI[i.situacao] || [i.situacao])[0], i.mensagem, i.executado_em ? new Date(i.executado_em).toLocaleString('pt-BR') : '']; }));
+      return [_loteAb.l.id, i.contrato, c.codigo_auxiliar, c.endereco, c.locatario_nome, ...adTxt(_loteAb.l.tipo, i), (SITI[i.situacao] || [i.situacao])[0], i.mensagem, i.executado_em ? new Date(i.executado_em).toLocaleString('pt-BR') : '']; }));
     const blob = new Blob(['﻿' + linhas.map(l => l.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `lote-${_loteAb.l.id}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  // ── RETORNO DO BANCO (30/11/2026) ──────────────────────────────
+  // O financeiro sobe todo dia os PDFs do Guess: "Processamento do arquivo de retorno bancário" (boletos) e "Retorno de pagamento
+  // eletrônico" (repasses). Leitura NO NAVEGADOR (pdf.js), pela posição dos textos; só grava se a soma das linhas bater com o total
+  // impresso no relatório. Boletos liquidados → conferência com o Imoview (doc do Guess → contrato → cobrança do mesmo vencimento)
+  // → lote "baixa_boleto" (Correção em lote, executor na aba do Imoview). Repasses: registro e consulta (falta o detalhe por contrato).
+  const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  const script = (src, glob) => window[glob] ? Promise.resolve() : new Promise((ok, err) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => err(new Error('não consegui carregar o leitor de PDF')); document.head.appendChild(s); });
+  const RetPDF = (function () {
+    const num = s => { const v = parseFloat(String(s || '').replace(/\./g, '').replace(',', '.')); return isNaN(v) ? null : v; };
+    const iso = s => { const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m && m[3] !== '1899' ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+    // agrupa os textos de cada linha do relatório (inclui a 2ª linha quebrada logo abaixo, ex.: "23/11/202" + "6")
+    function linhas(its, ehLinha, topo, fundo) {
+      const rs = its.filter(ehLinha).map(x => ({ y: x.y, c: [] })).sort((a, b) => b.y - a.y);
+      its.forEach(x => { if (x.y >= topo || x.y <= fundo) return; let best = null;
+        for (const r of rs) { const d = r.y - x.y; if (d >= -2.5 && d < 13 && (!best || d < best.y - x.y)) best = r; }
+        if (best) best.c.push(x); });
+      return rs;
+    }
+    const ord = (r, a, b) => r.c.filter(x => x.x >= a && x.x < b).sort((p, q) => q.y - p.y || p.x - q.x).map(x => x.s.trim());
+    const col = (r, a, b) => ord(r, a, b).join(' ').replace(/\s+/g, ' ').trim(), colJ = (r, a, b) => ord(r, a, b).join('');
+    function cobranca(its) {
+      const pags = [...new Set(its.map(x => x.p))], out = { tipo: 'cobranca', linhas: [], total: null };
+      const p1 = its.filter(x => x.p === pags[0]);
+      const lado = lb => { const l = p1.find(x => x.s.startsWith(lb)); const v = l && p1.filter(x => Math.abs(x.y - l.y) < 2 && x.x > l.x + 40).sort((a, b) => a.x - b.x)[0]; return v ? v.s.trim() : ''; };
+      out.numero = lado('Número Arquivo Retorno'); out.data = iso(lado('Data Processamento'));
+      for (const p of pags) {
+        const P = its.filter(x => x.p === p), h = P.find(x => x.s.trim() === 'Locatário'); if (!h) continue;
+        const tot = P.find(x => x.x < 45 && x.y < h.y && /^\d+$/.test(x.s.trim())), inc = P.find(x => /^INCONSIST/.test(x.s));
+        if (tot) { const tl = P.filter(x => Math.abs(x.y - tot.y) < 2); out.total = { linhas: +tot.s.trim(), valor: num((tl.find(x => x.x > 440 && x.x < 528) || {}).s), pago: num((tl.find(x => x.x >= 570 && x.x < 650) || {}).s) }; }
+        linhas(P, x => x.x < 100 && x.y < h.y - 2 && /^(\d{8}-\d|S\/IDENTIF\.?)$/.test(x.s.trim()), h.y - 2, Math.max(tot ? tot.y + 2 : -1, inc ? inc.y : -1)).forEach(r => {
+          const d = col(r, 0, 100); if (!d) return;
+          out.linhas.push({ doc: /^\d/.test(d) ? d : '', nn: col(r, 100, 170), locatario: col(r, 170, 370), vencimento: iso(col(r, 370, 420)), credito: iso(col(r, 420, 465)),
+            valor: num(col(r, 465, 528)), pagto: iso(colJ(r, 528, 570)), pago: num(col(r, 570, 650)), oc: col(r, 650, 668), ocorrencia: col(r, 668, 780) });
+        });
+      }
+      return out;
+    }
+    function repasse(its) {
+      const pags = [...new Set(its.map(x => x.p))], out = { tipo: 'repasse', linhas: [], total: null };
+      for (const p of pags) {
+        const P = its.filter(x => x.p === p), h = P.find(x => x.s.trim() === 'Documento') || P.find(x => /Retorno de pagamento eletr/i.test(x.s)); if (!h) continue;
+        const tp = P.find(x => /^Total pago/.test(x.s.trim()));
+        if (tp) out.total = { pago: num((P.filter(x => Math.abs(x.y - tp.y) < 2 && x.x > tp.x + 20)[0] || {}).s) };
+        linhas(P, x => x.x < 60 && x.y < h.y - 2 && /^\d{8}-\d/.test(x.s.trim()), h.y - 2, tp ? tp.y + 2 : -1).forEach(r => {
+          let nome = col(r, 98, 226), banco = col(r, 226, 247); const m = !banco && nome.match(/^(.*) (\d{3})$/); if (m) { nome = m[1]; banco = m[2]; }
+          // agência e conta NÃO são guardadas
+          out.linhas.push({ doc: (col(r, 0, 98).match(/\d{8}-\d/) || [''])[0], proprietario: nome, banco, vencimento: iso(col(r, 380, 435)), pagamento: iso(col(r, 435, 490)),
+            modalidade: col(r, 490, 590), mensagem: col(r, 590, 720), status: col(r, 720, 765), valor: num(col(r, 765, 900)) });
+        });
+      }
+      out.data = (out.linhas[0] || {}).pagamento || null;
+      if (out.total) out.total.linhas = out.linhas.length;
+      out.numero = out.data && out.total ? `PG-${out.data}-${out.total.pago}` : '';
+      return out;
+    }
+    async function ler(buf) {
+      await script(PDFJS + 'pdf.min.js', 'pdfjsLib'); window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js';
+      const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise, its = [];
+      for (let i = 1; i <= pdf.numPages; i++) (await (await pdf.getPage(i)).getTextContent()).items.forEach(x => { if (x.str && x.str.trim()) its.push({ p: i, x: x.transform[4], y: x.transform[5], s: x.str }); });
+      if (its.some(x => /PROCESSAMENTO DO ARQUIVO DE RETORNO/i.test(x.s))) return cobranca(its);
+      if (its.some(x => /Retorno de pagamento eletr/i.test(x.s))) return repasse(its);
+      return { tipo: '', linhas: [] };
+    }
+    // a leitura só vale se bater com os totais impressos
+    function conferir(r) {
+      const s = k => +soma(r.linhas, l => l[k]).toFixed(2), t = r.total || {};
+      if (r.tipo === 'cobranca') {
+        if (!r.numero) return 'não achei o número do arquivo de retorno';
+        if (!r.total) return 'não achei a linha de totais do relatório';
+        if (t.linhas !== r.linhas.length) return `li ${r.linhas.length} linhas, o relatório diz ${t.linhas}`;
+        if (Math.abs(s('valor') - t.valor) > 0.01 || Math.abs(s('pago') - t.pago) > 0.01) return `as somas não batem com o total (valor ${R$(s('valor'))} × ${R$(t.valor)}; pago ${R$(s('pago'))} × ${R$(t.pago)})`;
+      } else if (r.tipo === 'repasse') {
+        if (!r.total || !r.linhas.length) return 'não achei as linhas ou o "Total pago"';
+        if (Math.abs(s('valor') - t.pago) > 0.01) return `a soma das linhas (${R$(s('valor'))}) não bate com o total pago (${R$(t.pago)})`;
+      } else return 'não reconheci o relatório (esperava o retorno de cobrança ou o retorno de pagamento eletrônico do Guess)';
+      return '';
+    }
+    return { ler, conferir };
+  })();
+
+  const TIPOS_RET = { cobranca: 'Retorno de cobrança (boletos)', repasse: 'Pagamentos de repasse' };
+  const SITR = {
+    pronto: ['Pronto para baixar', '#047857', '#d1fae5'], lote: ['No lote de baixa', '#1d4ed8', '#dbeafe'], baixado: ['Já baixado no Imoview', '#475569', '#f1f5f9'],
+    valor: ['Valor diferente', '#b45309', '#fef3c7'], duas: ['2+ cobranças no vencimento', '#b45309', '#fef3c7'],
+    sem_cob: ['Sem cobrança no Imoview', '#b91c1c', '#fee2e2'], sem_ctr: ['Contrato não achado', '#b91c1c', '#fee2e2'],
+  };
+  const OC_TXT = { '2': 'Entrada confirmada (registro do boleto — nada a fazer)', '4': 'Alteração de dados (nada a fazer)', '6': 'Liquidação (pagamento)', '9': 'Baixa simples (boleto baixado no banco, sem pagamento)' };
+  let _rets = [], _retAb = null, _retF = 'pronto';
+
+  async function retorno() {
+    const el = document.getElementById('fin-retorno-root'); if (!el) return;
+    el.innerHTML = '<div style="padding:20px;color:#94a3b8">Carregando…</div>';
+    try { await carregar(); _rets = await todos('fin_retornos', '?select=id,tipo,numero,data,arquivo,enviado_por,enviado_em,total&order=enviado_em.desc'); }
+    catch (e) { el.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; return; }
+    _retAb = null; renderRetornos();
+  }
+  function renderRetornos(msg) {
+    const el = document.getElementById('fin-retorno-root'); if (!el) return;
+    el.innerHTML = cab('Retorno do banco', 'Suba aqui, todo dia, os relatórios do Guess. O portal confere com o Imoview e monta a baixa em lote.') +
+      `<div class="card" style="padding:18px;border:2px dashed #cbd5e1;text-align:center;margin-bottom:12px" ondragover="event.preventDefault();this.style.borderColor='#047857'" ondragleave="this.style.borderColor='#cbd5e1'" ondrop="event.preventDefault();this.style.borderColor='#cbd5e1';Financeiro.retSubir(event.dataTransfer.files)">
+        <div style="font-size:15px;font-weight:600;margin-bottom:4px">Arraste os PDFs aqui</div>
+        <div style="font-size:13px;color:#64748b;margin-bottom:10px">“Retorno de cobrança” (boletos) e “Pagamentos efetuados” (repasses), como saem do Guess. Pode subir os dois juntos.<br>O PDF é lido aqui no navegador; o portal guarda só as linhas (dos repasses, sem agência e conta).</div>
+        <label class="btn btn-p bsm" style="cursor:pointer">Escolher arquivos<input type="file" accept="application/pdf,.pdf" multiple style="display:none" onchange="Financeiro.retSubir(this.files);this.value=''"></label>
+        <div id="fin-ret-msg" style="font-size:13px;margin-top:10px;text-align:left">${msg || ''}</div></div>
+      <div class="tw tbl"><table><thead><tr><th>Data</th><th>Relatório</th><th>Nº</th><th>Linhas</th><th>Total pago</th><th>Enviado</th></tr></thead><tbody>
+      ${_rets.length ? _rets.map(r => `<tr style="cursor:pointer" onclick="Financeiro.retAbrir(${r.id})"><td>${br(r.data)}</td><td>${esc(TIPOS_RET[r.tipo] || r.tipo)}<br><small style="color:#64748b">${esc(r.arquivo)}</small></td>
+          <td>${r.tipo === 'cobranca' ? esc(r.numero) : '—'}</td><td>${(r.total || {}).linhas || '—'}</td><td>${R$((r.total || {}).pago)}</td>
+          <td style="font-size:12px">${esc(r.enviado_por)}<br><small style="color:#64748b">${new Date(r.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</small></td></tr>`).join('')
+        : '<tr><td colspan="6"><div class="empty"><div class="ei">🏦</div><p>Nenhum retorno ainda.</p></div></td></tr>'}</tbody></table></div>`;
+  }
+  async function retSubir(files) {
+    files = [...(files || [])].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf'); if (!files.length) return;
+    const msg = [], put = () => { const m = document.getElementById('fin-ret-msg'); if (m) m.innerHTML = msg.join('<br>'); };
+    let ultimo = null;
+    for (const f of files) {
+      msg.push(`⏳ ${esc(f.name)}: lendo…`); put(); const k = msg.length - 1;
+      try {
+        const r = await RetPDF.ler(await f.arrayBuffer()), erro = RetPDF.conferir(r);
+        if (erro) { msg[k] = `❌ <b>${esc(f.name)}</b>: ${esc(erro)}. Nada foi gravado.`; put(); continue; }
+        const ja = _rets.find(x => x.tipo === r.tipo && x.numero === r.numero);
+        if (ja) { msg[k] = `ℹ️ <b>${esc(f.name)}</b>: este relatório já tinha subido (${esc(ja.enviado_por)}, ${new Date(ja.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}). <a href="#" onclick="Financeiro.retAbrir(${ja.id});return false">Abrir</a>`; put(); ultimo = ja.id; continue; }
+        const resp = await db._fetch(SBU + '/rest/v1/fin_retornos?select=id', { method: 'POST', headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ tipo: r.tipo, numero: r.numero, data: r.data, arquivo: f.name.slice(0, 200), enviado_por: quem(), total: r.total, linhas: r.linhas }) });
+        const b = await resp.json().catch(() => null);
+        if (!resp.ok) throw new Error((b && (b.message || b.hint)) || resp.status);
+        ultimo = b[0].id; _rets.unshift({ id: ultimo, tipo: r.tipo, numero: r.numero, data: r.data, arquivo: f.name, enviado_por: quem(), enviado_em: new Date().toISOString(), total: r.total });
+        msg[k] = `✅ <b>${esc(f.name)}</b>: ${esc(TIPOS_RET[r.tipo])} de ${br(r.data)} — ${r.linhas.length} linhas, ${R$(r.total.pago)} pagos (conferido com o total do relatório). <a href="#" onclick="Financeiro.retAbrir(${ultimo});return false">Abrir</a>`;
+        put();
+      } catch (e) { msg[k] = `❌ <b>${esc(f.name)}</b>: ${esc(e.message)}. Nada foi gravado.`; put(); }
+    }
+    renderRetornos(msg.join('<br>'));
+    if (files.length === 1 && ultimo) retAbrir(ultimo);
+  }
+
+  // ── conferência de um retorno de cobrança com o Imoview ──
+  const baseMov = m => +soma((m.detalhes || []).filter(d => ![127, 128, 129].includes(+d.plano) && !/^(multa|juros|corre|honor)/i.test(d.nome || '')), d => d.valor).toFixed(2);
+  const nomeTk = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z ]/g, ' ').split(' ').filter(x => x.length > 2 && !['LTDA', 'EPP', 'EIRELI', 'DOS', 'DAS'].includes(x));
+  const emLotes = async (ids, cols) => { const out = []; for (let i = 0; i < ids.length; i += 150) out.push(...await todos('fin_lote_itens', `?select=${cols}&lote_id=in.(${ids.slice(i, i + 150).join(',')})`)); return out; };
+  async function classificar(ret) {
+    const liq = ret.linhas.filter(l => l.oc === '6' && l.doc);   // "S/IDENTIF." (pagamento sem documento) fica para o Guess
+    // nº do documento do Guess → contrato do Guess
+    const docs = [...new Set(liq.map(l => l.doc).filter(Boolean))], gb = new Map();
+    for (let i = 0; i < docs.length; i += 100) (await todos('guess_fin_boletos', `?select=documento,contrato&documento=in.(${docs.slice(i, i + 100).map(d => `"${d}"`).join(',')})`)).forEach(b => gb.set(b.documento, b.contrato));
+    // contrato do Guess → contrato do Imoview (código auxiliar); sem documento no Guess → pelo nome do locatário (só se for 1 contrato)
+    const porAux = new Map(), porNome = new Map();
+    _ctr.forEach(c => { const a = parseInt(c.codigo_auxiliar, 10); if (a) { if (!porAux.has(a)) porAux.set(a, []); porAux.get(a).push(c.codigo); }
+      const k = nomeTk(c.locatario_nome).join(' '); if (k) { if (!porNome.has(k)) porNome.set(k, []); porNome.get(k).push(c.codigo); } });
+    const ctrDe = l => { const g = l.doc ? gb.get(l.doc) : null; const cs = g ? (porAux.get(g) || []) : [];
+      if (cs.length) return { cs, g, via: 'doc' };
+      const n = porNome.get(nomeTk(l.locatario).join(' ')) || []; return { cs: n.length === 1 ? n : [], g, via: n.length === 1 ? 'nome' : '' }; };
+    const lig = liq.map(l => ({ l, ...ctrDe(l) }));
+    // cobranças do locatário desses contratos no período do retorno
+    const cts = [...new Set(lig.flatMap(x => x.cs))], vs = liq.map(l => l.vencimento).filter(Boolean).sort(), M = new Map();
+    for (let i = 0; i < cts.length; i += 150) (await todos('fin_movimentos', `?select=codigo,contrato,vencimento,pagamento,saldo,detalhes,quitacoes&contrato=in.(${cts.slice(i, i + 150).join(',')})${LOC}&vencimento=gte.${vs[0]}&vencimento=lte.${vs[vs.length - 1]}`))
+      .forEach(m => { if (!M.has(m.contrato)) M.set(m.contrato, []); M.get(m.contrato).push(m); });
+    // o que já está em lote de baixa deste retorno
+    const lts = await todos('fin_lotes', `?select=id,situacao&retorno_id=eq.${ret.id}&situacao=neq.cancelado`), noLote = new Map();
+    if (lts.length) (await emLotes(lts.map(x => x.id), 'lote_id,situacao,mensagem,depois')).forEach(i => { if (i.situacao !== 'pulado' && i.situacao !== 'erro') noLote.set(i.depois.chave, i); });
+    return lig.map(({ l, cs, g, via }) => {
+      const o = { l, g, via, cs, chave: l.doc || l.nn };
+      if (!cs.length) return { ...o, sit: 'sem_ctr', obs: g ? `Guess ${g} sem contrato ativo no Imoview` : 'documento fora do backup do Guess e locatário não achado' };
+      const movs = cs.flatMap(c => M.get(c) || []).filter(m => m.vencimento === l.vencimento), ab = movs.filter(m => !pagoEm(m));
+      o.ct = (movs[0] || {}).contrato || cs[0];
+      const li = noLote.get(o.chave);
+      if (!movs.length) return { ...o, sit: 'sem_cob', obs: `nenhuma cobrança com vencimento ${br(l.vencimento)}` };
+      if (!ab.length) return { ...o, sit: 'baixado', obs: 'pago em ' + br(pagoEm(movs[0])) + (li ? ` · lote ${li.lote_id}` : '') };
+      if (li) return { ...o, sit: 'lote', obs: `lote ${li.lote_id}: ${(SITI[li.situacao] || [li.situacao])[0]}${li.mensagem ? ' — ' + li.mensagem : ''}` };
+      if (ab.length > 1) return { ...o, sit: 'duas', obs: `${ab.length} cobranças em aberto com vencimento ${br(l.vencimento)}` };
+      const m = ab[0], base = baseMov(m); o.m = m; o.base = base; o.ct = m.contrato;
+      if (Math.abs(base - l.valor) > 0.02) return { ...o, sit: 'valor', obs: `Imoview ${R$(base)} (sem multa/juros) × boleto ${R$(l.valor)}` };
+      if (l.pago < l.valor - 0.02) return { ...o, sit: 'valor', obs: `pago ${R$(l.pago)} menor que o boleto ${R$(l.valor)}` };
+      return { ...o, sit: 'pronto', obs: l.pago > l.valor + 0.02 ? `pago com juros de ${R$(l.pago - l.valor)}` : '' };
+    });
+  }
+  async function retAbrir(id) {
+    const el = document.getElementById('fin-retorno-root'); if (!el) return;
+    el.innerHTML = '<div style="padding:20px;color:#94a3b8">Conferindo com o Imoview…</div>';
+    try {
+      await carregar();
+      const [r] = await db.get('fin_retornos', `?select=*&id=eq.${+id}`); if (!r) { toast('Retorno não encontrado.', 'err'); return retorno(); }
+      _retAb = { r, cls: r.tipo === 'cobranca' ? await classificar(r) : null, marc: new Set() };
+      if (_retAb.cls) _retAb.cls.forEach(x => { if (x.sit === 'pronto') _retAb.marc.add(x.chave); });
+      _retF = _retAb.cls && _retAb.cls.some(x => x.sit === 'pronto') ? 'pronto' : 'todos';
+      renderRet();
+    } catch (e) { el.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; }
+  }
+  function renderRet() {
+    const el = document.getElementById('fin-retorno-root'); if (!el || !_retAb) return;
+    const { r } = _retAb, t = r.total || {}, quando = new Date(r.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    const topo = `<div class="card" style="padding:12px 14px;margin-bottom:12px;font-size:13px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div><b>${esc(TIPOS_RET[r.tipo])}</b>${r.tipo === 'cobranca' ? ` nº ${esc(r.numero)}` : ''} · ${br(r.data)} · enviado por ${esc(r.enviado_por)} em ${quando}<br>
+          <span style="color:#047857">✓ leitura conferida com o total do relatório</span>: ${t.linhas} linhas · ${R$(t.pago)} pagos</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start"><button class="btn btn-o bsm" onclick="Financeiro.retorno()">← Retornos</button>
+          <button class="btn btn-o bsm" onclick="Financeiro.retCsv()">Planilha</button>
+          ${podeCorrigirFinanceiroEmLote() ? `<button class="btn btn-o bsm" onclick="Financeiro.retExcluir(${r.id})">Excluir este envio</button>` : ''}</div></div>`;
+    if (r.tipo === 'repasse') {
+      el.innerHTML = cab('Retorno do banco', 'Pagamentos de repasse feitos pelo Guess') + topo +
+        `<div class="card" style="padding:10px 14px;margin-bottom:12px;font-size:13px;background:#fffbeb;border-color:#fde68a">A baixa dos repasses no Imoview ainda não é automática: este relatório traz <b>um TED por proprietário</b>, somando vários contratos, e não diz quais contratos e meses entram em cada pagamento. Pedimos ao Guess o relatório de repasse por contrato.</div>
+        <div class="tw tbl"><table><thead><tr><th>Documento</th><th>Proprietário</th><th>Banco</th><th>Modalidade</th><th>Pagamento</th><th>Valor</th><th>Mensagem</th></tr></thead><tbody>
+        ${r.linhas.map(l => `<tr><td style="font-size:12px">${esc(l.doc)}</td><td>${esc(l.proprietario)}</td><td>${esc(l.banco)}</td><td style="font-size:12px">${esc(l.modalidade)}</td><td>${br(l.pagamento)}</td><td style="text-align:right">${R$(l.valor)}</td><td style="font-size:12px">${esc(l.mensagem)}</td></tr>`).join('')}</tbody></table></div>`;
+      return;
+    }
+    const cls = _retAb.cls, n = {}; cls.forEach(x => { n[x.sit] = (n[x.sit] || 0) + 1; });
+    const outras = { baixa: r.linhas.filter(l => l.oc === '9'), semid: r.linhas.filter(l => !l.doc && l.oc === '6'), registro: r.linhas.filter(l => l.oc === '2' || l.oc === '4') };
+    const somaPago = L => R$(soma(L, x => x.l.pago));
+    const chip = (k, lb, q, cor) => `<button class="btn bsm ${_retF === k ? 'btn-p' : 'btn-o'}" onclick="Financeiro.retFiltro('${k}')" ${cor && _retF !== k ? `style="color:${cor}"` : ''}>${esc(lb)} <b>${q}</b></button>`;
+    const vis = _retF === 'todos' ? cls : cls.filter(x => x.sit === _retF), sel = cls.filter(x => x.sit === 'pronto' && _retAb.marc.has(x.chave));
+    const lote = podeCorrigirFinanceiroEmLote();
+    let corpo;
+    if (_retF === 'baixa' || _retF === 'registro') {
+      const L = outras[_retF];
+      corpo = `<div style="font-size:12px;color:#64748b;margin-bottom:6px">${_retF === 'baixa' ? 'Boletos baixados no banco sem pagamento (cancelados ou substituídos pelo Guess). Não geram baixa no Imoview; confira se a cobrança do mês continua certa.' : 'Registro dos boletos novos no banco. Nada a fazer.'}</div>
+        <div class="tw tbl"><table><thead><tr><th>Documento</th><th>Locatário</th><th>Vencimento</th><th>Valor</th><th>Ocorrência</th></tr></thead><tbody>
+        ${L.map(l => `<tr><td style="font-size:12px">${esc(l.doc || l.nn)}</td><td>${esc(l.locatario)}</td><td>${br(l.vencimento)}</td><td style="text-align:right">${R$(l.valor)}</td><td style="font-size:12px">${esc(l.ocorrencia)}</td></tr>`).join('')}</tbody></table></div>`;
+    } else {
+      corpo = `<div class="tw tbl"><table><thead><tr>${lote ? `<th style="width:30px"><input type="checkbox" ${sel.length && sel.length === (n.pronto || 0) ? 'checked' : ''} onchange="Financeiro.retMarcar('*',this.checked)"></th>` : ''}<th>Contrato</th><th>Locatário</th><th>Vencimento</th><th>Boleto</th><th>Pago</th><th>Imoview</th><th>Situação</th></tr></thead><tbody>
+        ${vis.length ? vis.map(x => { const l = x.l, c = _ctr.get(x.ct) || {}, s = SITR[x.sit];
+          return `<tr${x.sit === 'pronto' && !_retAb.marc.has(x.chave) ? ' style="opacity:.5"' : ''}>${lote ? `<td>${x.sit === 'pronto' ? `<input type="checkbox" ${_retAb.marc.has(x.chave) ? 'checked' : ''} onchange="Financeiro.retMarcar('${esc(x.chave)}',this.checked)">` : ''}</td>` : ''}
+            <td>${x.ct ? `<a href="#" onclick="Financeiro.ficha(${x.ct});return false"><b>${x.ct}</b></a>` : '—'}<br><small style="color:#64748b">${x.g ? 'Guess ' + x.g : 'doc ' + esc(l.doc || l.nn)}${x.via === 'nome' ? ' · achado pelo nome' : ''}</small></td>
+            <td style="font-size:12px">${esc(l.locatario)}${c.endereco ? `<br><small style="color:#64748b">${esc(c.endereco)}</small>` : ''}</td>
+            <td>${br(l.vencimento)}</td><td style="text-align:right">${R$(l.valor)}</td>
+            <td style="text-align:right"><b>${R$(l.pago)}</b><br><small style="color:#64748b">${br(l.credito || l.pagto)}</small></td>
+            <td style="text-align:right">${x.base != null ? R$(x.base) : '—'}</td>
+            <td style="font-size:12px">${pill(s[0], s[1], s[2])}${x.obs ? '<br>' + esc(x.obs) : ''}</td></tr>`; }).join('')
+          : `<tr><td colspan="${lote ? 8 : 7}"><div class="empty"><div class="ei">✅</div><p>Nada nesta situação.</p></div></td></tr>`}</tbody></table></div>`;
+    }
+    el.innerHTML = cab('Retorno do banco', 'Boletos pagos no banco × cobranças em aberto no Imoview') + topo +
+      `<div class="card" style="padding:10px 14px;margin-bottom:12px;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div><b>${cls.length}</b> pagamentos (${somaPago(cls)}): <b style="color:#047857">${n.pronto || 0}</b> prontos para baixar (${somaPago(cls.filter(x => x.sit === 'pronto'))})${n.lote ? ` · ${n.lote} no lote` : ''}${n.baixado ? ` · ${n.baixado} já baixados` : ''}
+          ${cls.length - (n.pronto || 0) - (n.lote || 0) - (n.baixado || 0) ? ` · <b style="color:#b45309">${cls.length - (n.pronto || 0) - (n.lote || 0) - (n.baixado || 0)} para baixar à mão</b>` : ''}</div>
+        ${lote ? `<button class="btn btn-p" ${sel.length ? '' : 'disabled'} onclick="Financeiro.retLote()">Montar lote de baixa (${sel.length})</button>` : '<span style="font-size:12px;color:#64748b">O lote de baixa é montado pelo Rodrigo ou pelo Nogueira.</span>'}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+        ${chip('todos', 'Todos os pagamentos', cls.length)}${Object.keys(SITR).filter(k => n[k]).map(k => chip(k, SITR[k][0], n[k], SITR[k][1])).join('')}
+        ${outras.baixa.length ? chip('baixa', 'Baixas simples do banco', outras.baixa.length) : ''}${chip('registro', 'Registros de boleto', outras.registro.length)}</div>` + corpo +
+      `<div style="font-size:12px;color:#64748b;margin-top:8px">A baixa quita só a cobrança do locatário (valor pago, data do crédito, conta do boleto). Multa e juros do Imoview são zerados quando o boleto foi pago pelo valor; se o banco cobrou juros, eles entram como juros. O repasse ao proprietário não é mexido. Pagamento “sem identificação” no banco não aparece aqui: ${outras.semid.length ? `<b>${outras.semid.length}</b> neste retorno, ver no Guess` : 'nenhum neste retorno'}.</div>`;
+  }
+  function retFiltro(k) { _retF = k; renderRet(); }
+  function retMarcar(chave, v) {
+    if (!_retAb) return;
+    if (chave === '*') _retAb.cls.forEach(x => { if (x.sit === 'pronto') { if (v) _retAb.marc.add(x.chave); else _retAb.marc.delete(x.chave); } });
+    else if (v) _retAb.marc.add(chave); else _retAb.marc.delete(chave);
+    renderRet();
+  }
+  async function retLote() {
+    if (!_retAb || !podeCorrigirFinanceiroEmLote()) return;
+    const { r } = _retAb, sel = _retAb.cls.filter(x => x.sit === 'pronto' && _retAb.marc.has(x.chave));
+    if (!sel.length || !confirm(`Montar o lote de baixa com ${sel.length} pagamento(s) (${R$(soma(sel, x => x.l.pago))})? Ele fica como rascunho para você conferir e aprovar.`)) return;
+    try {
+      const resp = await db._fetch(SBU + '/rest/v1/fin_lotes?select=id', { method: 'POST', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ tipo: 'baixa_boleto', titulo: `Baixa do retorno ${r.numero} (${br(r.data)}) — ${sel.length} boletos`, criado_por: quem(), retorno_id: r.id }) });
+      const b = await resp.json().catch(() => null); if (!resp.ok) throw new Error((b && b.message) || resp.status);
+      const id = b[0].id;
+      const itens = sel.map(x => ({ lote_id: id, contrato: x.m.contrato,
+        antes: { movimento: x.m.codigo, vencimento: x.l.vencimento, base: x.base, doc: x.l.doc, nn: x.l.nn },
+        depois: { chave: x.chave, valor_pago: x.l.pago, data: x.l.credito || x.l.pagto, juros: +Math.max(0, x.l.pago - x.l.valor).toFixed(2) },
+        motivo: `Baixa pelo retorno do banco nº ${r.numero}` }));
+      const r2 = await db._fetch(SBU + '/rest/v1/fin_lote_itens', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(itens) });
+      if (!r2.ok) { await db._fetch(SBU + '/rest/v1/fin_lotes?id=eq.' + id, { method: 'DELETE' }); throw new Error('itens não gravados (' + r2.status + ')'); }
+      toast(`Lote ${id} montado como rascunho. Confira e aprove.`, 'ok');
+      _abrirLote = id; goTo('fin-lotes');
+    } catch (e) { toast('Erro: ' + e.message, 'err'); }
+  }
+  async function retExcluir(id) {
+    if (!confirm('Excluir este envio? As linhas somem do portal (o Imoview não é mexido). Lotes já montados com ele continuam.')) return;
+    try { const r = await db._fetch(SBU + '/rest/v1/fin_retornos?id=eq.' + (+id), { method: 'DELETE' }); if (!r.ok) throw new Error(r.status); toast('Envio excluído.', 'ok'); retorno(); }
+    catch (e) { toast('Erro: ' + e.message, 'err'); }
+  }
+  function retCsv() {
+    if (!_retAb) return; const { r } = _retAb, q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', n2 = v => v == null ? '' : String(v).replace('.', ',');
+    const linhas = r.tipo === 'repasse'
+      ? [['Documento', 'Proprietário', 'Banco', 'Modalidade', 'Pagamento', 'Valor', 'Mensagem']].concat(r.linhas.map(l => [l.doc, l.proprietario, l.banco, l.modalidade, br(l.pagamento), n2(l.valor), l.mensagem]))
+      : [['Documento', 'Nosso número', 'Locatário', 'Vencimento', 'Valor', 'Crédito', 'Pago', 'Ocorrência', 'Contrato Imoview', 'Guess', 'Imoview (sem multa/juros)', 'Situação', 'Observação']].concat(r.linhas.map(l => {
+          const x = l.oc === '6' && (_retAb.cls || []).find(c => c.l === l);
+          return [l.doc, l.nn, l.locatario, br(l.vencimento), n2(l.valor), br(l.credito), n2(l.pago), OC_TXT[l.oc] || (l.oc + ' ' + l.ocorrencia), x ? x.ct : '', x ? x.g : '', x && x.base != null ? n2(x.base) : '', x ? SITR[x.sit][0] : '', x ? x.obs : '']; }));
+    const blob = new Blob(['﻿' + linhas.map(l => l.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `retorno-${r.tipo}-${r.data || r.id}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
   async function recarregar() {
     _carregado = 0; await carregar(true).catch(e => toast('Erro: ' + e.message, 'err'));
     const ativa = document.querySelector('.page.active'); const id = ativa && ativa.id;
-    if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
+    if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-retorno') { if (_retAb) retAbrir(_retAb.r.id); else retorno(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
   }
   window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, filtrarRemessa, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir,
-    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv };
+    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv,
+    retorno, retSubir, retAbrir, retFiltro, retMarcar, retLote, retExcluir, retCsv };
 })();

@@ -3,14 +3,15 @@
 // Pede o CÓDIGO do lote (gerado na aprovação), busca os itens na função falcaovaz financeiro-lote e grava um a um pela própria
 // tela do Imoview — o mesmo caminho que a pessoa faria à mão. Antes de gravar, confere que o Imoview ainda está como o portal viu
 // (se mudou, PULA e avisa). Nada é gravado sem conferir; a sessão é a do Imoview aberto (o executor não pede nem vê senha).
-// Tipos: reajuste_data (Ações → Alterar datas → só a data do próximo reajuste).
+// Tipos: reajuste_data (Ações → Alterar datas → só a data do próximo reajuste);
+//        baixa_boleto (30/11: quita a cobrança do locatário pelo retorno do banco — mesma rotina das baixas de 18 e 25/11).
 (function () {
   'use strict';
   if (window.NSPX) { window.NSPX.mostrar(); return; }
   const TESTE = location.hostname === 'localhost';   // só para o teste local do executor
   if (!TESTE && !/(^|\.)imoview\.com\.br$/.test(location.hostname)) { alert('Abra o Imoview (app.imoview.com.br), entre com o seu usuário e clique de novo no favorito.'); return; }
   const FN = TESTE ? '/fn' : 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-lote';
-  const VERSAO = '2026-11-29a';
+  const VERSAO = '2026-11-30a';
 
   // espera que não dorme em aba de fundo (o navegador atrasa setTimeout em abas escondidas)
   const wk = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' })));
@@ -100,8 +101,63 @@
   async function esperar(fn, ms, erro) { for (let i = 0; i < ms / 250; i++) { const v = fn(); if (v) return v; await sleep(250); } throw new Error(erro); }
   const logado = f => !/login|acesso|entrar/i.test(f.contentWindow.location.pathname);
 
+  // ── movimentos (mesmas chamadas da tela "Movimento" do Imoview) ──
+  const brv = v => (Math.round(Math.abs(v) * 100 + 1e-6) / 100).toFixed(2).replace('.', ',');
+  const fmt = v => 'R$ ' + brv(v);
+  async function getJ(url) {
+    const r = await fetch(url, { credentials: 'same-origin' });
+    if (/LogOn|login/i.test(r.url)) throw new Error('sessão do Imoview caiu');
+    try { return await r.json(); } catch (e) { throw new Error('sessão do Imoview caiu (resposta não é JSON)'); }
+  }
+  function post(url, body) {
+    const jq = window.jQuery || window.$; if (!jq || !jq.ajax) return Promise.reject(new Error('jQuery da tela não encontrado'));
+    return new Promise((res, rej) => jq.ajax({ url: '/' + url, type: 'POST', data: JSON.stringify(body), contentType: 'application/json; charset=utf-8', dataType: 'text',
+      success: t => { if (/<!DOCTYPE|<html/i.test(String(t).slice(0, 200)) || /Fa.a login/i.test(t)) return rej(new Error('sessão do Imoview caiu'));
+        let r; try { r = t ? JSON.parse(t) : null; } catch (e) { r = t; }
+        if (typeof r === 'string' && /^\s*ATEN/i.test(r)) return rej(new Error('Imoview: ' + r.slice(0, 200))); res(r); },
+      error: x => rej(new Error(url + ' ' + x.status + ' ' + String(x.responseText || '').replace(/<[^>]+>/g, ' ').slice(0, 200))) }));
+  }
+  // cobranças EM ABERTO do locatário (OpcaoAnalitica=1) de um contrato
+  const FILTRO = c => 'CodigoUnidade=0&CodigoContrato=' + c + '&SituacaoContrato=0&RepasseBloqueado=0&Periodo=0&TipoMovimento=0&Modulo=2&FormaQuitacao=0&CodigoConta=0&FormaRecebimento=0&FormaRepasse=0&PeriodoRecebidoEm=0&PeriodoRepasseEm=0&AluguelGarantido=0&StatusContrato=0&ConsiderarAtrasados=false&PadraoContrato=0&OpcaoQuitacao=0&OpcaoMovimentoContaExtra=0&SomenteTaxasRecebidas=false&CodigoContaRecebido=0&FormaGarantiaContrato=0&CodigoResponsavelContrato=0&TipoLocatario=0&TipoContaRepasse=0&TipoLocador=0&SituacaoMovimento=1&CodigoCarteiraBoleto=0&CodigoCarteiraTransferencia=0&CodigoBarras=0&OpcaoAnalitica=1&Ordenacao=5';
+  async function abertosLocatario(c) {
+    let all = [];
+    for (let p = 1; p < 20; p++) { const j = await getJ('/Movimento/CarregarRegistros?' + FILTRO(c) + '&Pagina=' + p); const L = (j && j.Lista) || [];
+      all = all.concat(L); if (!L.length || all.length >= (j.TotalRegistros || 0)) break; }
+    return all.filter(x => x.TipoEnvolvido == 1 && String(x.CodigoContrato || c) === String(c));
+  }
+
   // ── tipos de correção ─────────────────────────────────────────
   const H = {
+    // Baixa de boleto pelo retorno do banco: acha a cobrança EM ABERTO do locatário com o vencimento do boleto, confere que o valor do mês
+    // (sem multa/juros/correção) = valor do boleto, zera os encargos (ou põe os juros cobrados pelo banco), confere total = valor pago e
+    // quita (forma Boleto, conta 2, data do crédito). Relê para confirmar que saiu de "em aberto". O repasse não é mexido.
+    async baixa_boleto(it) {
+      const a = it.antes || {}, d = it.depois || {}, venc = br(a.vencimento), dataQ = br(d.data), pago = +d.valor_pago, juros = Math.max(0, +(d.juros || 0));
+      if (!venc || !dataQ || !(pago > 0) || !(+a.base > 0)) return { situacao: 'erro', mensagem: 'item incompleto' };
+      const doMes = async () => (await abertosLocatario(it.contrato)).filter(x => x.DataVencimento === venc);
+      let r = await doMes();
+      if (!r.length) return { situacao: 'pulado', mensagem: `nenhuma cobrança em aberto com vencimento ${venc} (já baixada?)` };
+      if (r.length > 1) { r = r.filter(x => String(x.CodigoMovimento) === String(a.movimento)); if (r.length !== 1) return { situacao: 'pulado', mensagem: `mais de uma cobrança em aberto com vencimento ${venc}` }; }
+      let mv = r[0];
+      const acr = (await getJ('/Movimento/RetornarAcrescimos/' + mv.CodigoMovimento)) || [];
+      const enc = acr.reduce((s, x) => s + (+x.Multa || 0) + (+x.Juros || 0) + (+x.Correcao || 0) + (+x.Honorarios || 0), 0), base = +(mv.Valor - enc).toFixed(2);
+      if (Math.abs(base - +a.base) > 0.02) return { situacao: 'pulado', mensagem: `valor do mês no Imoview ${fmt(base)} ≠ boleto ${fmt(a.base)}; nada gravado` };
+      const jurosHoje = acr.reduce((s, x) => s + (+x.Juros || 0), 0);
+      if (acr.some(x => +x.Multa || +x.Correcao || +x.Honorarios) || Math.abs(jurosHoje - juros) > 0.005) {
+        if (!acr.length) return { situacao: 'pulado', mensagem: 'pago com juros, mas a cobrança não tem linha para lançar; nada gravado' };
+        let pos = acr.findIndex(x => /^Aluguel/i.test(x.Historico || '')); if (pos < 0) pos = 0;
+        await post('Movimento/AlterarAcrescimos', { codigoMovimento: mv.CodigoMovimento, codigoCliente: mv.CodigoCliente, codigoUsuarioAutenticado: '', motivo: it.motivo || 'Baixa pelo retorno do banco',
+          acrescimos: acr.map((x, k) => ({ CodigoDetalhe: x.CodigoDetalhe, Correcao: 0, Juros: k === pos ? juros : 0, Multa: 0, Honorarios: 0 })) });
+        mv = (await doMes()).find(x => String(x.CodigoMovimento) === String(mv.CodigoMovimento));
+        if (!mv) throw new Error('a cobrança sumiu da lista depois de acertar os encargos');
+      }
+      if (Math.abs(mv.Valor - pago) > 0.02) return { situacao: 'erro', mensagem: `encargos acertados, mas o total ficou ${fmt(mv.Valor)} (pago ${fmt(pago)}); NÃO quitado` };
+      await post('Movimento/Quitar', { DataQuitacao: dataQ, Movimentos: [{ CodigoMovimento: String(mv.CodigoMovimento), CodigoCliente: String(mv.CodigoCliente), TipoEnvolvido: '1' }],
+        Quitacoes: [{ FormaQuitacao: '1', ValorQuitacao: brv(pago), CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: null, ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
+          ChequeNumeroContaQuitacao: null, ChequeNumeroQuitacao: null, NumeroParcelasQuitacao: null, InformacoesComplementaresQuitacao: null }], QuitacaoManualComCancelamento: false });
+      if ((await doMes()).some(x => String(x.CodigoMovimento) === String(mv.CodigoMovimento))) return { situacao: 'erro', mensagem: 'mandei quitar, mas a cobrança continua em aberto' };
+      return { situacao: 'ok', mensagem: `venc. ${venc}: quitado ${fmt(pago)} em ${dataQ}${enc ? ` (encargos do Imoview ${fmt(enc)} → ${juros ? 'juros ' + fmt(juros) : 'zerados'})` : ''}` };
+    },
     // Data do próximo reajuste: Ações → "Alterar datas" → troca SÓ a data do próximo reajuste (os demais campos vão como a tela trouxe).
     async reajuste_data(it) {
       const de = br(it.antes.data_proximo_reajuste), para = br(it.depois.data_proximo_reajuste);
