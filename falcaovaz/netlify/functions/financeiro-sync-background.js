@@ -94,6 +94,18 @@ const COMO = {
   aux_dup: 'Mais de um contrato ativo com o mesmo número do Guess. Conferir qual é o certo e rescindir/cancelar o outro.',
   fianca_venc: 'Seguro fiança vencido ou vencendo. Renovar com a seguradora e atualizar as datas da garantia no contrato.',
   incendio_venc: 'Seguro incêndio vencido ou vencendo. Renovar e atualizar no contrato.',
+  // Guess × Imoview (fase 4, 30/11/2026) — base do Guess carregada no portal (guess_fin_*), posição do último backup
+  guess_pago_aberto: 'O Guess registra o pagamento destes meses, mas no Imoview eles estão em aberto: o locatário pode ser cobrado de novo. Dar baixa no Imoview (Acerto de contas → Quitar) com a data do pagamento do Guess. Se o valor do mês no Imoview for diferente do Guess, lançar antes a linha "Ajuste conforme Guess".',
+  guess_repasse_aberto: 'O proprietário já recebeu pelo Guess, mas o repasse continua em aberto no Imoview: risco de pagar duas vezes (o repasse agora sai por TED). Baixar o repasse no Imoview com a data do Guess, sem gerar TED.',
+  guess_so_imoview: 'O Imoview cobra estes meses e o Guess não tem cobrança no mesmo mês. Conferir se o mês é devido (ex.: contrato novo, acordo) ou se deve ser cancelado no Imoview.',
+  guess_aluguel: 'O aluguel do próximo boleto no Imoview é diferente do Guess. Conferir o valor do contrato (Ações → Alterar valor, alterando os movimentos) e o mês do reajuste.',
+  guess_reajuste_mes: 'O Imoview já cobra o aluguel reajustado e o Guess (posição do último backup) ainda não. Normal no mês do reajuste (aluguel vencido: reajuste no boleto seguinte ao aniversário). Conferir só o índice e o valor.',
+  guess_bonif: 'A bonificação (desconto) do mês é diferente no Imoview e no Guess. Conferir a conta extra "Bonificação" (desconto, plano 155): valor, parcelas e início.',
+  guess_dia: 'O dia de vencimento do aluguel é diferente no Imoview e no Guess. Conferir qual está certo (Ações → Alterar datas).',
+  guess_taxa: 'A taxa de administração é diferente no Imoview e no Guess. Conferir o contrato de administração e acertar em Ações → Alterar valor.',
+  guess_props: 'A participação dos proprietários é diferente no Imoview e no Guess (afeta o repasse e o IR de cada um). Conferir e acertar em Ações → Alterar relacionamentos.',
+  guess_situacao: 'O contrato está ativo no Imoview, mas no cadastro do Guess a situação não é "A". Conferir se o contrato ainda está vigente.',
+  guess_sem_imoview: 'O contrato está ativo no Guess, com pagamento recente e boletos futuros, mas não há contrato ativo no Imoview com este número do Guess. Sem isso não sai boleto nem repasse: conferir se foi rescindido (rescindir no Guess) ou se falta criar/ativar no Imoview.',
 };
 function conferir(ctrs, movs, hoje) {
   const A = [], add = (c, grupo, tipo, grav, comp, titulo, detalhe, valor, mov) =>
@@ -149,6 +161,75 @@ function conferir(ctrs, movs, hoje) {
     if (/seguro/i.test(c.garantia) && gf.fim && gf.fim < lim30) add(c, 'garantia', 'fianca_venc', gf.fim < hojeS ? 3 : 2, '', gf.fim < hojeS ? 'Seguro fiança vencido' : 'Seguro fiança vence em até 30 dias', `Fim da vigência: ${gf.fim.split('-').reverse().join('/')}${gf.seguradora ? ' · ' + gf.seguradora : ''}`);
     if (si.fim && si.fim < lim30) add(c, 'garantia', 'incendio_venc', si.fim < hojeS ? 1 : 2, '', si.fim < hojeS ? 'Seguro incêndio vencido' : 'Seguro incêndio vence em até 30 dias', `Fim da vigência: ${si.fim.split('-').reverse().join('/')}${si.seguradora ? ' · ' + si.seguradora : ''}`);
   }
+  return A;
+}
+
+// ── conferência Guess × Imoview (fase 4) ───────────────────────
+// gc = guess_fin_contratos; gb = guess_fin_boletos (dez/25 em diante); movs = movimentos de locatário do Imoview; corte = posição do Guess (AAAA-MM-DD)
+const auxN = c => +String(c.codigo_auxiliar || '').replace(/\D/g, '') || 0;
+const mmaa = k => k.slice(5, 7) + '/' + k.slice(0, 4);
+const brD = s => s ? s.split('-').reverse().join('/') : '';
+function conferirGuess(ctrs, movs, gc, gb, corte, hoje) {
+  const A = [], add = (c, g, tipo, grav, titulo, detalhe, valor, comp) =>
+    A.push({ chave: [tipo, c ? c.codigo : 0, c ? '' : g].join('|'), contrato: c ? c.codigo : 0, guess: g, grupo: 'guess', tipo, gravidade: grav, competencia: comp || '',
+      titulo, detalhe: detalhe || '', como_corrigir: COMO[tipo] || '', valor: valor == null ? null : Math.round(valor * 100) / 100, movimento: null });
+  const hojeS = hoje.toISOString().slice(0, 10), G = new Map(gc.map(k => [k.contrato, k]));
+  const GB = new Map(); for (const b of gb) { if (!b.contrato) continue; if (!GB.has(b.contrato)) GB.set(b.contrato, new Map()); const m = GB.get(b.contrato); if (!m.has(b.competencia)) m.set(b.competencia, []); m.get(b.competencia).push(b); }
+  const IM = new Map(); for (const m of movs) { if (!m.contrato || !m.vencimento) continue; if (!IM.has(m.contrato)) IM.set(m.contrato, new Map()); const x = IM.get(m.contrato), k = mesDe(m.vencimento); if (!x.has(k)) x.set(k, []); x.get(k).push(m); }
+  const pago = m => !!m.pagamento || (m.quitacoes || []).some(q => q.data);
+  const soma = (m, f) => (m.detalhes || []).filter(f).reduce((s, x) => s + (x.valor || 0), 0);
+  const alug = m => soma(m, x => x.plano === PL_ALUGUEL);
+  const bonif = m => Math.abs(soma(m, x => x.plano === PL_DESCONTO && /bonif/i.test(x.descricao || x.nome || '')));
+  const lista = L => L.slice(0, 6).join(' · ') + (L.length > 6 ? ` e mais ${L.length - 6}` : '');
+  const ativosAux = new Set();
+  for (const c of ctrs) {
+    const g = auxN(c); if (!g) continue; ativosAux.add(g);
+    const k = G.get(g); if (!k) continue;
+    const gm = GB.get(g) || new Map(), im = IM.get(c.codigo) || new Map();
+    // meses até a posição do Guess
+    const pagoAb = [], repAb = [], soIm = []; let vPago = 0, vRep = 0;
+    const comps = new Set([...gm.keys(), ...im.keys()]);
+    for (const comp of [...comps].sort()) {
+      if (comp > corte.slice(0, 7)) continue;
+      const bs = gm.get(comp) || [], ms = (im.get(comp) || []).filter(m => m.vencimento <= corte);
+      const gp = bs.filter(b => b.status === 'P' && b.pagamento && b.pagamento <= corte);
+      if (gp.length && ms.length && ms.every(m => !pago(m))) { pagoAb.push(`${mmaa(comp)} (pago ${brD(gp[0].pagamento)})`); vPago += gp.reduce((s, b) => s + (+b.total_pago || 0), 0); }
+      const gr = bs.flatMap(b => b.repasses || []).filter(r => r.pago_em && r.pago_em <= corte);
+      const ir = ms.filter(pago).flatMap(m => m.repasses || []).filter(r => (r.saldo || 0) < 0);
+      if (gr.length && ir.length && !ir.some(r => r.pagamento)) { repAb.push(`${mmaa(comp)} (pago ${brD(gr[0].pago_em)})`); vRep += gr.reduce((s, r) => s + (+r.valor || 0), 0); }
+      if (!bs.length && gm.size && comp >= '2026-01' && ms.some(m => !pago(m) && alug(m) > 0)) soIm.push(mmaa(comp));
+    }
+    if (pagoAb.length) add(c, g, 'guess_pago_aberto', 3, `${pagoAb.length} ${pagoAb.length > 1 ? 'meses pagos' : 'mês pago'} no Guess e em aberto no Imoview`, lista(pagoAb), vPago);
+    if (repAb.length) add(c, g, 'guess_repasse_aberto', 3, `Repasse já pago pelo Guess e em aberto no Imoview (${repAb.length} ${repAb.length > 1 ? 'meses' : 'mês'})`, lista(repAb), vRep);
+    if (soIm.length) add(c, g, 'guess_so_imoview', 2, `${soIm.length} ${soIm.length > 1 ? 'meses cobrados' : 'mês cobrado'} no Imoview sem cobrança no Guess`, lista(soIm));
+    // próximo boleto do Imoview × mesmo mês no Guess
+    const prox = [...im.values()].flat().filter(m => m.vencimento >= hojeS && !pago(m) && alug(m) > 0).sort((a, b) => a.vencimento.localeCompare(b.vencimento))[0];
+    if (prox) {
+      const comp = mesDe(prox.vencimento), bs = gm.get(comp) || [];
+      const ia = alug(prox), ga = bs.length ? bs.reduce((s, b) => s + (+b.aluguel || 0), 0) : (k.aluguel == null ? null : +k.aluguel);
+      if (ga != null && ga > 0 && Math.abs(ia - ga) > 0.05) {
+        // reajuste PÓS: Guess cobra o reajuste no boleto do mês seguinte ao aniversário; o backup do Guess pode ser anterior ao reajuste
+        const am = k.prox_reajuste ? +k.prox_reajuste.slice(5, 7) : 0, cm = +comp.slice(5, 7), dm = am ? (((cm - am) % 12) + 12) % 12 : 99;
+        const reaj = ia > ga && ia / ga - 1 < 0.15 && dm <= 2;
+        add(c, g, reaj ? 'guess_reajuste_mes' : 'guess_aluguel', reaj ? 1 : 2, reaj ? `Aluguel de ${mmaa(comp)} já reajustado no Imoview` : `Aluguel de ${mmaa(comp)} diferente do Guess`,
+          `Imoview ${R$(ia)} × Guess ${R$(ga)} (diferença ${R$(ia - ga)}, ${((ia / ga - 1) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)${am ? ` · aniversário no Guess: ${brD(k.prox_reajuste).slice(3)}` : ''}`, ia - ga, comp);
+      }
+      if (bs.length) { const ib = bonif(prox), gbn = bs.reduce((s, b) => s + (+b.bonificacao || 0), 0);
+        if (Math.abs(ib - gbn) > 0.05) add(c, g, 'guess_bonif', 2, `Bonificação de ${mmaa(comp)} diferente do Guess`, `Imoview ${R$(ib)} × Guess ${R$(gbn)}`, ib - gbn, comp); }
+    }
+    // cadastro
+    if (k.dia_vencimento && c.dia_vencimento && +c.dia_vencimento !== +k.dia_vencimento) add(c, g, 'guess_dia', 2, 'Dia de vencimento diferente do Guess', `Imoview dia ${c.dia_vencimento} × Guess dia ${k.dia_vencimento}`);
+    if (k.taxa_adm != null && c.taxa_adm != null && /%/.test(c.tipo_taxa_adm || '%') && Math.abs(+c.taxa_adm - +k.taxa_adm) > 0.01)
+      add(c, g, 'guess_taxa', 2, 'Taxa de administração diferente do Guess', `Imoview ${(+c.taxa_adm).toLocaleString('pt-BR')}% × Guess ${(+k.taxa_adm).toLocaleString('pt-BR')}%`);
+    const pg = (k.proprietarios || []).map(p => +p.pct || 0).filter(x => x > 0).sort((a, b) => a - b), pi = (c.locadores || []).map(l => +l.percentual || 0).filter(x => x > 0).sort((a, b) => a - b);
+    if (pg.length && pi.length && (pg.length !== pi.length || pg.some((x, i) => Math.abs(x - pi[i]) > 0.05)))
+      add(c, g, 'guess_props', 2, 'Participação dos proprietários diferente do Guess', `Imoview ${pi.map(x => x.toLocaleString('pt-BR') + '%').join(' · ')} × Guess ${pg.map(x => x.toLocaleString('pt-BR') + '%').join(' · ')}`);
+    if (k.situacao && k.situacao !== 'A') add(c, g, 'guess_situacao', 1, `Ativo no Imoview; no Guess a situação é "${k.situacao}"`, k.ultimo_pagamento ? `Último pagamento no Guess: ${brD(k.ultimo_pagamento)}` : '');
+  }
+  // ativos no Guess sem contrato ativo no Imoview (pagamento nos 90 dias antes da posição + boleto futuro)
+  const lim = new Date(new Date(corte + 'T12:00:00Z').getTime() - 90 * 864e5).toISOString().slice(0, 10);
+  for (const k of gc) if (k.situacao === 'A' && k.proximo_vencimento && k.ultimo_pagamento && k.ultimo_pagamento >= lim && !ativosAux.has(k.contrato))
+    add(null, k.contrato, 'guess_sem_imoview', 3, `Contrato Guess ${k.contrato} ativo e sem contrato ativo no Imoview`, `Último pagamento no Guess ${brD(k.ultimo_pagamento)} · próximo vencimento ${brD(k.proximo_vencimento)}${k.aluguel ? ' · aluguel ' + R$(k.aluguel) : ''}`, k.aluguel);
   return A;
 }
 
@@ -211,7 +292,23 @@ exports.handler = async (event) => {
     }
     if (!(desde > alvo)) await sync({ ultimo_incremental: agora });
     // 4) conferência
-    const alertas = conferir(ctrs, janela, hoje).map(a => ({ ...a, atualizado_em: agora }));
+    let alertas = conferir(ctrs, janela, hoje);
+    // 4b) Guess × Imoview (só se a base do Guess estiver carregada; erro aqui não derruba a atualização)
+    try {
+      const carga = ((await rest('guess_fin_carga?select=dados_ate&id=eq.1').then(r => r.json())) || [])[0];
+      if (carga && carga.dados_ate) {
+        const todas = async path => { const out = []; for (let i = 0; ; i += 1000) { const r = await rest(path, { headers: { Range: `${i}-${i + 999}` } }).then(x => x.json());
+          if (!Array.isArray(r)) throw new Error('ler ' + path.split('?')[0]); out.push(...r); if (r.length < 1000) return out; } };
+        const ate = fimMes(hoje, 4).toISOString().slice(0, 7);
+        const gc = await todas('guess_fin_contratos?select=*&order=contrato');
+        const gb = await todas(`guess_fin_boletos?select=contrato,competencia,vencimento,status,pagamento,aluguel,bonificacao,total_pago,repasses&competencia=gte.2025-12&competencia=lte.${ate}&order=documento`);
+        const hist = await todas(`fin_movimentos?select=codigo,contrato,vencimento,pagamento,quitacoes,repasses,detalhes&tipo_cliente=like.Locat*&vencimento=gte.2025-12-01&vencimento=lte.${carga.dados_ate}&order=codigo`);
+        const movsG = hist.concat(janela.filter(m => /^locat/i.test(m.tipo_cliente) && m.vencimento > carga.dados_ate));
+        const ag = conferirGuess(ctrs, movsG, gc, gb, carga.dados_ate, hoje);
+        alertas = alertas.concat(ag); res.guess = `${ag.length} pontos (Guess até ${carga.dados_ate})`;
+      }
+    } catch (e) { res.guess_erro = String(e.message).slice(0, 150); console.error('[financeiro-sync] guess', e.message); }
+    alertas = alertas.map(a => res.guess ? { guess: null, ...a, atualizado_em: agora } : { ...a, atualizado_em: agora });   // coluna guess só existe depois do SQL da fase 4
     const vistos = new Set(); const unicos = alertas.filter(a => !vistos.has(a.chave) && vistos.add(a.chave));
     await upsert('fin_alertas', unicos, 'chave');
     await rest(`fin_alertas?atualizado_em=lt.${encodeURIComponent(agora)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
@@ -229,4 +326,4 @@ exports.handler = async (event) => {
     return { statusCode: 500 };
   }
 };
-exports._t = { conferir, contrato, movimento };
+exports._t = { conferir, conferirGuess, contrato, movimento };

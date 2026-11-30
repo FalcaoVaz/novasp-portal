@@ -10,7 +10,10 @@ const NOMES = { aluguel_dif: 'Aluguel do boleto ≠ contrato', sem_aluguel: 'Bol
   dois_alugueis: 'Dois aluguéis no mesmo mês', bonif_fim: 'Última parcela da bonificação', sem_cobranca: 'Contrato sem cobrança gerada',
   repasse_imob: 'Repasse "Na imobiliária" (sem TED)', percentual: 'Participação ≠ 100%', taxa_zero: 'Taxa de administração 0%', reajuste_vencido: 'Reajuste com data vencida',
   reajuste_guess: 'Mês do reajuste ≠ Guess', irrf: 'PJ → pessoa física sem IRRF', sem_guess: 'Sem número do Guess', aux_dup: 'Nº do Guess em 2 contratos',
-  fianca_venc: 'Seguro fiança vencido/vencendo', incendio_venc: 'Seguro incêndio vencido/vencendo' };
+  fianca_venc: 'Seguro fiança vencido/vencendo', incendio_venc: 'Seguro incêndio vencido/vencendo',
+  guess_pago_aberto: 'Pago no Guess, aberto no Imoview', guess_repasse_aberto: 'Repasse pago no Guess, aberto no Imoview', guess_so_imoview: 'Cobrado no Imoview, sem cobrança no Guess',
+  guess_aluguel: 'Aluguel ≠ Guess', guess_reajuste_mes: 'Reajuste já no Imoview (Guess ainda não)', guess_bonif: 'Bonificação ≠ Guess', guess_dia: 'Dia de vencimento ≠ Guess',
+  guess_taxa: 'Taxa de administração ≠ Guess', guess_props: 'Participação dos proprietários ≠ Guess', guess_situacao: 'Situação no Guess não é ativo', guess_sem_imoview: 'Ativo no Guess, sem contrato no Imoview' };
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const br = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : '—'; };
 const R$ = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });

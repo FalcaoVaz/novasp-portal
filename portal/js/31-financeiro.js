@@ -9,12 +9,15 @@
 (function () {
   'use strict';
   const AGORA_FN = 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-agora';
-  const GRUPOS = { boleto: ['Boletos', '#1d4ed8', '#dbeafe'], repasse: ['Repasse', '#047857', '#d1fae5'], cadastro: ['Cadastro', '#7c3aed', '#ede9fe'], garantia: ['Garantias', '#b45309', '#fef3c7'] };
+  const GRUPOS = { boleto: ['Boletos', '#1d4ed8', '#dbeafe'], repasse: ['Repasse', '#047857', '#d1fae5'], cadastro: ['Cadastro', '#7c3aed', '#ede9fe'], garantia: ['Garantias', '#b45309', '#fef3c7'], guess: ['Guess × Imoview', '#0f766e', '#ccfbf1'] };
   const NOMES = { aluguel_dif: 'Aluguel do boleto ≠ contrato', sem_aluguel: 'Boleto sem aluguel', linha_zero: 'Linha com R$ 0,00', duplicada: 'Cobrança repetida no boleto',
     dois_alugueis: 'Dois aluguéis no mesmo mês', bonif_fim: 'Última parcela da bonificação', sem_cobranca: 'Contrato sem cobrança gerada', aluguel_muda: 'Aluguel muda sem reajuste',
     repasse_imob: 'Repasse "Na imobiliária" (sem TED)', percentual: 'Participação ≠ 100%', taxa_zero: 'Taxa de administração 0%', reajuste_vencido: 'Reajuste com data vencida',
     reajuste_guess: 'Mês do reajuste ≠ Guess', irrf: 'PJ → pessoa física sem IRRF', sem_guess: 'Sem número do Guess', aux_dup: 'Nº do Guess em 2 contratos',
-    fianca_venc: 'Seguro fiança vencido/vencendo', incendio_venc: 'Seguro incêndio vencido/vencendo' };
+    fianca_venc: 'Seguro fiança vencido/vencendo', incendio_venc: 'Seguro incêndio vencido/vencendo',
+    guess_pago_aberto: 'Pago no Guess, aberto no Imoview', guess_repasse_aberto: 'Repasse pago no Guess, aberto no Imoview', guess_so_imoview: 'Cobrado no Imoview, sem cobrança no Guess',
+    guess_aluguel: 'Aluguel ≠ Guess', guess_reajuste_mes: 'Reajuste já no Imoview (Guess ainda não)', guess_bonif: 'Bonificação ≠ Guess', guess_dia: 'Dia de vencimento ≠ Guess',
+    guess_taxa: 'Taxa de administração ≠ Guess', guess_props: 'Participação dos proprietários ≠ Guess', guess_situacao: 'Situação no Guess não é ativo', guess_sem_imoview: 'Ativo no Guess, sem contrato no Imoview' };
   const nomeTipo = (t, a) => NOMES[t] || (a && a.titulo) || t;
   const GRAV = { 3: ['Alta', '#b91c1c', '#fee2e2'], 2: ['Média', '#b45309', '#fef3c7'], 1: ['Info', '#475569', '#f1f5f9'] };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -50,7 +53,7 @@
   }
 
   // ── estado ─────────────────────────────────────────────────────
-  let _ctr = new Map(), _alertas = [], _trat = {}, _sync = {}, _carregado = 0;
+  let _ctr = new Map(), _alertas = [], _trat = {}, _sync = {}, _carregado = 0, _gCarga = null;
   const _f = { grupo: '', grav: '', tipo: '', situ: 'abertos', busca: '' };
   async function carregar(forcar) {
     if (!forcar && Date.now() - _carregado < 60e3 && _ctr.size) return;
@@ -59,7 +62,8 @@
       todos('fin_alertas', '?select=*&order=gravidade.desc,contrato'),
       todos('fin_tratativas', '?select=*'),
       db.get('fin_sync', '?select=*&id=eq.1').catch(() => []),
-    ]);
+      db.get('guess_fin_carga', '?select=dados_ate,carregado_em&id=eq.1').catch(() => []),
+    ]).then(r => { _gCarga = (r[4] || [])[0] || null; return r; });
     _ctr = new Map(ctr.map(c => [c.codigo, c])); _alertas = al.sort((a, b) => b.gravidade - a.gravidade || String(a.competencia).localeCompare(String(b.competencia)) || a.contrato - b.contrato); _trat = {}; tr.forEach(t => { _trat[t.chave] = t; }); _sync = sy[0] || {};
     _carregado = Date.now();
     if (rodando()) setTimeout(acompanhar, 0);
@@ -141,7 +145,7 @@
               <span>${pill(lb, cor, fundo)} <b>${L.length}</b> ponto(s)</span><span style="font-size:12px;color:#64748b">ver →</span></div>
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${Object.keys(nomes).map(t => `<a href="#" style="font-size:12px" onclick="Financeiro.filtrar({grupo:'${g}',tipo:'${t}'});goTo('fin-conferencia');return false">${esc(nomes[t])} (${tipos[t]})</a>`).join(' · ')}</div></div>`; }).join('')}
         </div>
-        <div style="font-size:12px;color:#64748b;margin-top:10px">${_ctr.size} contratos ativos no Imoview. Os números de recebimento e repasse refletem o que está baixado no Imoview (pagamentos feitos só no Guess não aparecem).</div>`;
+        <div style="font-size:12px;color:#64748b;margin-top:10px">${_ctr.size} contratos ativos no Imoview. Os números de recebimento e repasse refletem o que está baixado no Imoview (pagamentos feitos só no Guess não aparecem).${_gCarga ? ` Comparação com o Guess: posição de ${br(_gCarga.dados_ate)} (último backup carregado).` : ''}</div>`;
     } catch (e) { el.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; }
   }
 
@@ -162,7 +166,7 @@
       if (_f.grupo && a.grupo !== _f.grupo) return false;
       if (_f.grav && String(a.gravidade) !== _f.grav) return false;
       if (_f.tipo && a.tipo !== _f.tipo) return false;
-      if (q) { const c = _ctr.get(a.contrato) || {}; return [a.contrato, c.codigo_auxiliar, c.endereco, c.locatario_nome, a.titulo, a.detalhe].some(v => String(v || '').toLowerCase().includes(q)); }
+      if (q) { const c = _ctr.get(a.contrato) || {}; return [a.contrato || '', c.codigo_auxiliar, a.guess, c.endereco, c.locatario_nome, a.titulo, a.detalhe].some(v => String(v || '').toLowerCase().includes(q)); }
       return true;
     });
   }
@@ -173,7 +177,7 @@
     const tipos = {}; base.forEach(a => { if (!tipos[a.tipo]) tipos[a.tipo] = { n: 0, t: nomeTipo(a.tipo, a) }; tipos[a.tipo].n++; });
     const chip = (k, v, lb) => `<button class="btn ${_f[k] === v ? 'btn-p' : 'btn-o'} bsm" onclick="Financeiro.filtrar({${k}:'${v}'${k === 'grupo' ? ",tipo:''" : ''}})">${lb}</button>`;
     const mostra = L.slice(0, 400);
-    el.innerHTML = cab('Conferência', 'O que parece errado no Imoview antes de virar boleto ou repasse. Cada ponto traz como corrigir; marque como corrigido ou ignore com motivo.') +
+    el.innerHTML = cab('Conferência', 'O que parece errado no Imoview antes de virar boleto ou repasse. Cada ponto traz como corrigir; marque como corrigido ou ignore com motivo.' + (_gCarga ? ` Guess × Imoview: Guess na posição de ${br(_gCarga.dados_ate)}.` : '')) +
       `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">${chip('grupo', '', 'Todos')}${Object.entries(GRUPOS).map(([g, [lb]]) => chip('grupo', g, lb)).join('')}
         <span style="width:10px"></span>${chip('grav', '', 'Qualquer gravidade')}${chip('grav', '3', 'Alta')}${chip('grav', '2', 'Média')}${chip('grav', '1', 'Info')}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
@@ -183,8 +187,8 @@
         <button class="btn btn-o bsm" onclick="Financeiro.csv()">Baixar planilha (${L.length})</button></div>
       <div class="tw tbl"><table><thead><tr><th>Contrato</th><th>Imóvel / locatário</th><th>Ponto de atenção</th><th>Mês</th><th style="width:150px"></th></tr></thead><tbody>
       ${mostra.length ? mostra.map(a => { const c = _ctr.get(a.contrato) || {}, g = GRUPOS[a.grupo] || ['', '#475569', '#f1f5f9'], gv = GRAV[a.gravidade] || GRAV[1], t = _trat[a.chave];
-        return `<tr><td><a href="#" onclick="Financeiro.ficha(${a.contrato});return false"><b>${a.contrato}</b></a>${c.codigo_auxiliar ? `<br><small style="color:#64748b">Guess ${esc(c.codigo_auxiliar)}</small>` : ''}</td>
-          <td style="font-size:13px">${esc(c.endereco || '—')}<br><small style="color:#64748b">${esc(c.locatario_nome || '')}</small></td>
+        return `<tr><td>${a.contrato ? `<a href="#" onclick="Financeiro.ficha(${a.contrato});return false"><b>${a.contrato}</b></a>` : '<span style="color:#94a3b8">sem contrato</span>'}${c.codigo_auxiliar || a.guess ? `<br><small style="color:#64748b">Guess ${esc(c.codigo_auxiliar || a.guess)}</small>` : ''}</td>
+          <td style="font-size:13px">${esc(c.endereco || (a.contrato ? '—' : 'não está ativo no Imoview'))}<br><small style="color:#64748b">${esc(c.locatario_nome || '')}</small></td>
           <td style="font-size:13px">${pill(gv[0], gv[1], gv[2])} ${pill(g[0], g[1], g[2])} <b>${esc(a.titulo)}</b>${a.detalhe ? `<br><span style="color:#334155">${esc(a.detalhe)}</span>` : ''}
             <details style="margin-top:3px"><summary style="font-size:12px;color:#2563eb;cursor:pointer">Como corrigir</summary><div style="font-size:12px;color:#334155;padding:4px 0">${esc(a.como_corrigir)}</div></details>
             ${t ? `<div style="font-size:12px;margin-top:3px;color:${t.situacao === 'ignorado' ? '#64748b' : '#b45309'}">${t.situacao === 'ignorado' ? 'Ignorado' : 'Marcado como corrigido — ainda aparece no Imoview'} por ${esc(t.por)} em ${new Date(t.em).toLocaleDateString('pt-BR')}${t.motivo ? ': ' + esc(t.motivo) : ''}</div>` : ''}</td>
@@ -213,7 +217,7 @@
   function csv() {
     const L = filtrados(), q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const linhas = [['Contrato', 'Guess', 'Imóvel', 'Locatário', 'Assunto', 'Gravidade', 'Ponto', 'Detalhe', 'Mês', 'Valor', 'Como corrigir', 'Situação', 'Por', 'Motivo']].concat(L.map(a => { const c = _ctr.get(a.contrato) || {}, t = _trat[a.chave] || {};
-      return [a.contrato, c.codigo_auxiliar, c.endereco, c.locatario_nome, (GRUPOS[a.grupo] || [a.grupo])[0], (GRAV[a.gravidade] || [''])[0], a.titulo, a.detalhe, comp(a.competencia), a.valor == null ? '' : String(a.valor).replace('.', ','), a.como_corrigir, t.situacao || 'aberto', t.por || '', t.motivo || '']; }));
+      return [a.contrato || '', c.codigo_auxiliar || a.guess || '', c.endereco, c.locatario_nome, (GRUPOS[a.grupo] || [a.grupo])[0], (GRAV[a.gravidade] || [''])[0], a.titulo, a.detalhe, comp(a.competencia), a.valor == null ? '' : String(a.valor).replace('.', ','), a.como_corrigir, t.situacao || 'aberto', t.por || '', t.motivo || '']; }));
     const blob = new Blob(['﻿' + linhas.map(l => l.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'conferencia-financeiro-' + hojeS() + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
@@ -251,6 +255,9 @@
       const gl = c.garantia_locaticia || {}, si = c.seguro_incendio || {};
       const linhasDet = d => (d || []).map(x => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(x.nome)}${x.descricao && x.descricao !== x.nome ? ` <small style="color:#64748b">· ${esc(x.descricao)}</small>` : ''}</span><span style="white-space:nowrap">${R$(x.valor)}</span></div>`).join('');
       const locs = mov.filter(m => /^locat/i.test(m.tipo_cliente));
+      const gNum = +String(c.codigo_auxiliar || '').replace(/\D/g, '') || 0;
+      const [gk, gbs] = gNum ? await Promise.all([db.get('guess_fin_contratos', `?select=*&contrato=eq.${gNum}`).catch(() => []), todos('guess_fin_boletos', `?select=*&contrato=eq.${gNum}&order=vencimento`).catch(() => [])]) : [[], []];
+      const guessHtml = blocoGuess(c, gk[0], gbs, locs, gNum);
       el.innerHTML = `<div class="card" style="padding:14px 16px">
           <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><div style="font-size:17px;font-weight:700">${esc(c.endereco)}</div>
             <div style="font-size:13px;color:#64748b">Contrato Imoview <b>${c.codigo}</b>${c.codigo_auxiliar ? ' · Guess ' + esc(c.codigo_auxiliar) : ''} · locatário ${esc(c.locatario_nome)}${c.locatario_pj ? ' (PJ)' : ''} · ${esc(c.destinacao)}</div></div>
@@ -266,6 +273,7 @@
           ${al.length ? `<div style="font-weight:700;margin:14px 0 4px">Pontos de atenção (${al.length})</div>${al.map(a => { const gv = GRAV[a.gravidade] || GRAV[1], t = _trat[a.chave];
             return `<div style="padding:6px 0;border-top:1px solid #f1f5f9;font-size:13px">${pill(gv[0], gv[1], gv[2])} <b>${esc(a.titulo)}</b>${a.competencia ? ' · ' + comp(a.competencia) : ''}${a.detalhe ? '<br>' + esc(a.detalhe) : ''}<br><small style="color:#334155">${esc(a.como_corrigir)}</small>${t ? `<br><small style="color:#64748b">${t.situacao === 'ignorado' ? 'Ignorado' : 'Marcado como corrigido'} por ${esc(t.por)}${t.motivo ? ': ' + esc(t.motivo) : ''}</small>` : ''}</div>`; }).join('')}` : ''}
         </div>
+        ${guessHtml}
         <div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700;margin-bottom:6px">Cobranças e repasses (${locs.length}) <small style="font-weight:400;color:#64748b">· 12 meses para trás até 3 à frente; clique para ver as linhas</small></div>
           <div class="tw tbl"><table><thead><tr><th>Vencimento</th><th>Histórico</th><th>Valor</th><th>Pago em</th><th>Repasse</th></tr></thead><tbody>
           ${locs.map((m, i) => { const tot = (m.detalhes || []).reduce((s, x) => s + (x.valor || 0), 0), pago = !!m.pagamento || (m.quitacoes || []).some(q => q.data);
@@ -279,6 +287,66 @@
                 <div><b>Repasse</b>${rep.map(r => `<div style="margin-top:4px"><u>${esc(r.nome)}</u> · ${r.pagamento ? 'pago ' + br(r.pagamento) : 'venc. ' + br(r.vencimento)}${r.bloqueado ? ' · <b style="color:#b91c1c">bloqueado</b>' : ''}${linhasDet(r.detalhes)}</div>`).join('') || '—'}</div></div></td></tr>`; }).join('') || '<tr><td colspan="5" style="color:#94a3b8;padding:14px">Sem cobranças carregadas.</td></tr>'}
           </tbody></table></div></div>`;
     } catch (e) { el.innerHTML = `<div style="color:#b91c1c">Erro: ${esc(e.message)}</div>`; }
+  }
+
+  // ── GUESS × IMOVIEW na ficha (fase 4, 30/11/2026) ─────────────
+  // Base do Guess = último backup carregado (guess_fin_*). Mostra lado a lado o cadastro e os meses; diferenças em destaque.
+  function blocoGuess(c, k, gbs, locs, gNum) {
+    if (!gNum) return '';
+    const ate = _gCarga ? _gCarga.dados_ate : '';
+    if (!k && !gbs.length) return `<div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700">Guess × Imoview</div><div style="font-size:13px;color:#64748b;margin-top:4px">O contrato Guess ${gNum} não está na base do Guess carregada${ate ? ' (posição de ' + br(ate) + ')' : ''}.</div></div>`;
+    k = k || {};
+    const pagoI = m => !!m.pagamento || (m.quitacoes || []).some(q => q.data), pagoIEm = m => m.pagamento || ((m.quitacoes || []).find(q => q.data) || {}).data;
+    const alugI = m => (m.detalhes || []).filter(x => x.plano === 117).reduce((s, x) => s + (x.valor || 0), 0);
+    const bonI = m => Math.abs((m.detalhes || []).filter(x => x.plano === 155 && /bonif/i.test(x.descricao || x.nome || '')).reduce((s, x) => s + (x.valor || 0), 0));
+    const hoje = hojeS(), prox = locs.filter(m => m.vencimento >= hoje && !pagoI(m) && alugI(m) > 0).sort((a, b) => a.vencimento.localeCompare(b.vencimento))[0];
+    const pct = v => v == null ? '—' : (+v).toLocaleString('pt-BR') + '%';
+    const props = L => L.length ? L.map(p => `${esc(p.nome || '—')} ${pct(p.pct)}`).join('<br>') : '—';
+    const pI = (c.locadores || []).filter(l => (l.percentual || 0) > 0).map(l => +l.percentual).sort((a, b) => a - b), pG = (k.proprietarios || []).filter(p => (p.pct || 0) > 0).map(p => +p.pct).sort((a, b) => a - b);
+    const difP = pI.length && pG.length && (pI.length !== pG.length || pI.some((x, i) => Math.abs(x - pG[i]) > 0.05));
+    const ehPct = t => /%/.test(t || '%');
+    const linhas = [
+      ['Aluguel', R$(c.valor_aluguel) + (prox ? `<br><small style="color:#64748b">boleto ${br(prox.vencimento)}: ${R$(alugI(prox))}</small>` : ''), k.aluguel == null ? '—' : R$(k.aluguel) + (k.proximo_vencimento ? `<br><small style="color:#64748b">boleto ${br(k.proximo_vencimento)}</small>` : ''), k.aluguel != null && c.valor_aluguel != null && Math.abs(c.valor_aluguel - k.aluguel) > 0.05],
+      ['Bonificação (próximo boleto)', prox ? R$(bonI(prox)) : '—', k.bonificacao == null ? '—' : R$(k.bonificacao), prox && k.bonificacao != null && Math.abs(bonI(prox) - k.bonificacao) > 0.05],
+      ['Dia do vencimento', c.dia_vencimento ? 'dia ' + c.dia_vencimento : '—', k.dia_vencimento ? 'dia ' + k.dia_vencimento : '—', c.dia_vencimento && k.dia_vencimento && +c.dia_vencimento !== +k.dia_vencimento],
+      ['Taxa de administração', c.taxa_adm == null ? '—' : c.taxa_adm.toLocaleString('pt-BR') + ' ' + esc(c.tipo_taxa_adm), pct(k.taxa_adm), ehPct(c.tipo_taxa_adm) && c.taxa_adm != null && k.taxa_adm != null && Math.abs(c.taxa_adm - k.taxa_adm) > 0.01],
+      ['Taxa de intermediação', c.taxa_intermediacao == null ? '—' : c.taxa_intermediacao.toLocaleString('pt-BR') + ' ' + esc(c.tipo_taxa_intermediacao), pct(k.taxa_intermediacao), false],
+      ['Fim da vigência', br(c.data_fim), br(k.vigencia_ate), false],
+      ['Reajuste', br(c.data_proximo_reajuste) + '<br><small style="color:#64748b">próximo reajuste</small>', br(k.prox_reajuste) + '<br><small style="color:#64748b">data-base (o Guess reajusta no boleto seguinte)</small>', false],
+      ['Índice', esc(c.indice_reajuste || '—'), k.indice ? (/^\d+$/.test(k.indice) ? 'código ' + esc(k.indice) + ' do Guess' : esc(k.indice)) : '—', false],
+      ['Situação', esc(c.status || c.situacao || '—'), esc(k.situacao || '—') + (k.situacao === 'A' ? ' (ativo)' : ''), k.situacao && k.situacao !== 'A'],
+      ['Proprietários', props((c.locadores || []).filter(l => (l.percentual || 0) > 0).map(l => ({ nome: l.nome, pct: l.percentual }))), props(k.proprietarios || []), difP],
+    ];
+    const difs = linhas.filter(l => l[3]).length;
+    // meses: 12 para trás até 3 à frente
+    const ini = mesAdd(hoje.slice(0, 7), -12), fim = mesAdd(hoje.slice(0, 7), 3);
+    const porG = {}, porI = {};
+    gbs.forEach(b => { if (b.competencia >= ini && b.competencia <= fim) (porG[b.competencia] = porG[b.competencia] || []).push(b); });
+    locs.forEach(m => { const k2 = String(m.vencimento || '').slice(0, 7); if (k2 >= ini && k2 <= fim) (porI[k2] = porI[k2] || []).push(m); });
+    const meses = [...new Set([...Object.keys(porG), ...Object.keys(porI)])].sort().reverse();
+    const sitG = b => b.status === 'P' ? `<span style="color:#047857">pago ${br(b.pagamento)}</span>` : b.status === 'E' ? 'emitido' : b.vencimento <= ate ? '<span style="color:#b91c1c">em aberto</span>' : '<span style="color:#64748b">previsto</span>';
+    const totG = b => b.status === 'P' && b.total_pago ? +b.total_pago : (+b.aluguel || 0) - (+b.bonificacao || 0) + (+b.acrescimo || 0) - (+b.desconto || 0) - (+b.irrf || 0);
+    const repG = b => { const r = b.repasses || []; return r.length ? (r.every(x => x.pago_em) ? 'pago ' + br(r[0].pago_em) : r.some(x => x.pago_em) ? 'parcial' : 'a pagar') : '—'; };
+    const repI = m => { const r = (m.repasses || []).filter(x => (x.saldo || 0) < 0 || x.pagamento); return r.length ? (r.every(x => x.pagamento) ? 'pago ' + br(r[0].pagamento) : r.some(x => x.pagamento) ? 'parcial' : 'a pagar') : '—'; };
+    const evs = b => (b.eventos || []).map(e => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(e.nome || e.evento)}${e.status === 'D' ? ` <small style="color:#64748b">(${e.tipo === 'L' ? 'débito do proprietário' : e.tipo === 'I' ? 'desconto, fica com a imobiliária' : 'desconto'})</small>` : ''}${e.obs ? ` <small style="color:#64748b">· ${esc(e.obs)}</small>` : ''}</span><span style="white-space:nowrap">${R$(e.status === 'D' ? -Math.abs(e.valor) : e.valor)}</span></div>`).join('');
+    const rows = meses.map((mm, i) => {
+      const bs = porG[mm] || [], ms = porI[mm] || [];
+      const gPago = bs.some(b => b.status === 'P'), iPago = ms.length && ms.every(pagoI), iAberto = ms.length && ms.every(m => !pagoI(m));
+      const alerta = gPago && iAberto && mm <= ate.slice(0, 7) ? '#fee2e2' : bs.some(b => (b.repasses || []).some(r => r.pago_em)) && ms.some(pagoI) && ms.some(m => repI(m) === 'a pagar') ? '#fef3c7' : '';
+      const gTxt = bs.length ? bs.map(b => `${br(b.vencimento)} · <b>${R$(totG(b))}</b><br><small>aluguel ${R$(b.aluguel)}${+b.bonificacao ? ' · bonif. −' + R$(b.bonificacao) : ''}${+b.acrescimo ? ' · encargos ' + R$(b.acrescimo) : ''}</small><br>${sitG(b)} · <small>repasse ${repG(b)}</small>`).join('<hr style="margin:3px 0;border:0;border-top:1px dashed #e2e8f0">') : '<span style="color:#94a3b8">sem cobrança no Guess</span>';
+      const iTxt = ms.length ? ms.map(m => `${br(m.vencimento)} · <b>${R$((m.detalhes || []).reduce((s, x) => s + (x.valor || 0), 0))}</b><br><small>aluguel ${R$(alugI(m))}${bonI(m) ? ' · bonif. −' + R$(bonI(m)) : ''}</small><br>${pagoI(m) ? `<span style="color:#047857">pago ${br(pagoIEm(m))}</span>` : m.vencimento < hoje ? '<span style="color:#b91c1c">em aberto</span>' : '<span style="color:#64748b">a vencer</span>'} · <small>repasse ${repI(m)}</small>`).join('<hr style="margin:3px 0;border:0;border-top:1px dashed #e2e8f0">') : '<span style="color:#94a3b8">sem cobrança no Imoview</span>';
+      return `<tr style="cursor:pointer;${alerta ? 'background:' + alerta : ''}" onclick="const d=document.getElementById('fin-gx-${i}');d.style.display=d.style.display==='none'?'':'none'"><td style="white-space:nowrap"><b>${comp(mm)}</b>${mm > ate.slice(0, 7) ? '<br><small style="color:#94a3b8">após o backup</small>' : ''}</td><td style="font-size:12px">${gTxt}</td><td style="font-size:12px">${iTxt}</td></tr>
+        <tr id="fin-gx-${i}" style="display:none;background:#f8fafc"><td></td><td colspan="2" style="font-size:12px;padding:8px 12px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+          <div><b>Eventos no boleto do Guess</b>${bs.map(evs).join('') || '<div style="color:#94a3b8">nenhum</div>'}${bs.some(b => +b.iptu) ? `<div>IPTU ${R$(bs.reduce((s, b) => s + (+b.iptu || 0), 0))}</div>` : ''}</div>
+          <div><b>Repasse no Guess</b>${bs.flatMap(b => b.repasses || []).map(r => `<div>${esc(r.nome || r.proprietario)} ${pct(r.pct)} · ${R$(r.valor)} · ${r.pago_em ? 'pago ' + br(r.pago_em) : 'a pagar'}</div>`).join('') || '<div style="color:#94a3b8">—</div>'}</div></div></td></tr>`;
+    }).join('');
+    return `<div class="card" style="padding:14px 16px;margin-top:12px">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div style="font-weight:700">Guess × Imoview <small style="font-weight:400;color:#64748b">· contrato Guess ${gNum}${ate ? ' · Guess na posição de ' + br(ate) : ''}</small></div>
+        <div>${difs ? pill(difs + (difs > 1 ? ' diferenças' : ' diferença'), '#b45309', '#fef3c7') : pill('cadastro igual', '#047857', '#d1fae5')}</div></div>
+      <table style="width:100%;font-size:13px;margin-top:8px"><tr style="color:#64748b"><td style="width:28%"></td><td>Imoview</td><td>Guess</td></tr>
+        ${linhas.map(l => `<tr style="border-top:1px solid #f1f5f9;${l[3] ? 'background:#fef3c7' : ''}"><td style="color:#64748b;padding:4px 0">${l[0]}${l[3] ? ' <b style="color:#b45309">≠</b>' : ''}</td><td>${l[1]}</td><td>${l[2]}</td></tr>`).join('')}</table>
+      <div style="font-weight:700;margin:14px 0 4px">Mês a mês <small style="font-weight:400;color:#64748b">· vermelho = pago no Guess e aberto no Imoview · amarelo = repasse pago no Guess e aberto no Imoview · clique para ver eventos e repasse do Guess</small></div>
+      <div class="tw tbl"><table><thead><tr><th style="width:90px">Mês</th><th>Guess</th><th>Imoview</th></tr></thead><tbody>${rows || '<tr><td colspan="3" style="color:#94a3b8;padding:12px">Sem meses no período.</td></tr>'}</tbody></table></div></div>`;
   }
 
   // ── RELATÓRIOS (fase 2, 29/11/2026) ────────────────────────────
