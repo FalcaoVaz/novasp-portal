@@ -19,7 +19,7 @@
     guess_aluguel: 'Aluguel ≠ Guess', guess_reajuste_mes: 'Reajuste já no Imoview (Guess ainda não)', guess_bonif: 'Bonificação ≠ Guess', guess_dia: 'Dia de vencimento ≠ Guess',
     guess_taxa: 'Taxa de administração ≠ Guess', guess_props: 'Participação dos proprietários ≠ Guess', guess_situacao: 'Situação no Guess não é ativo', guess_sem_imoview: 'Ativo no Guess, sem contrato no Imoview' };
   const nomeTipo = (t, a) => NOMES[t] || (a && a.titulo) || t;
-  const GRAV = { 3: ['Alta', '#b91c1c', '#fee2e2'], 2: ['Média', '#b45309', '#fef3c7'], 1: ['Info', '#475569', '#f1f5f9'] };
+  const GRAV = { 3: ['Alta', '#b91c1c', '#fee2e2'], 2: ['Média', '#b45309', '#fef3c7'], 1: ['Info', '#475569', '#f1f5f9'], 0: ['Confere com o Guess', '#047857', '#ecfdf5'] };   // 0 = não é erro (30/11)
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const R$ = v => v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const br = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : '—'; };
@@ -132,7 +132,8 @@
       const pagoEmM = m => m.pagamento || (m.quitacoes || []).map(q => q.data).filter(Boolean).sort().pop() || '';
       const d10a = new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10);
       const repParado = loc.filter(m => pagou(m) && String(pagoEmM(m)).slice(0, 10) < d10a).flatMap(m => m.repasses || []).filter(r => !r.pagamento && (r.saldo || 0) < 0);
-      const abertos = _alertas.filter(a => situ(a) !== 'ignorado');
+      const confere = _alertas.filter(a => situ(a) !== 'ignorado' && a.gravidade === 0);   // não são erro: fora das contagens
+      const abertos = _alertas.filter(a => situ(a) !== 'ignorado' && a.gravidade !== 0);
       // (30/11) Painel = só o que pede ação hoje. "A receber" e "Recebido" ficam nos Relatórios.
       // boletos da próxima remessa: cobrança do locatário em aberto vencendo nos próximos 10 dias, em contrato com pendência que mexe no boleto
       const d10 = dia(10), prox = loc.filter(m => !pagou(m) && m.vencimento >= hoje && m.vencimento <= d10);
@@ -158,7 +159,7 @@
           ${Object.entries(GRUPOS).map(([g, [lb, cor, fundo]]) => { const L = porGrupo(g); const tipos = {}; L.forEach(a => { tipos[a.tipo] = (tipos[a.tipo] || 0) + 1; });
             const nomes = {}; L.forEach(a => { nomes[a.tipo] = nomeTipo(a.tipo, a); });
             return `<div style="padding:8px 0;border-top:1px solid #f1f5f9"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="Financeiro.filtrar({grupo:'${g}',tipo:'',grav:'',ctrs:null,ctrsLb:''});goTo('fin-conferencia')">
-              <span>${pill(lb, cor, fundo)} <b>${L.length}</b> pendência(s)</span><span style="font-size:12px;color:#64748b">ver →</span></div>
+              <span>${pill(lb, cor, fundo)} <b>${L.length}</b> pendência(s)${(() => { const n = confere.filter(a => a.grupo === g).length; return n ? ` <a href="#" style="font-size:12px;color:#047857;font-weight:400" onclick="event.stopPropagation();Financeiro.filtrar({grupo:'${g}',tipo:'',grav:'0',ctrs:null,ctrsLb:''});goTo('fin-conferencia');return false">+ ${n} que conferem com o Guess (não são erro)</a>` : ''; })()}</span><span style="font-size:12px;color:#64748b">ver →</span></div>
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${Object.keys(nomes).map(t => `<a href="#" style="font-size:12px" onclick="Financeiro.filtrar({grupo:'${g}',tipo:'${t}',grav:'',ctrs:null,ctrsLb:''});goTo('fin-conferencia');return false">${esc(nomes[t])} (${tipos[t]})</a>`).join(' · ')}</div></div>`; }).join('')}
         </div>
         <div style="font-size:12px;color:#64748b;margin-top:10px">${_ctr.size} contratos ativos no Imoview. Repasses e atrasos refletem o que está baixado no Imoview (pagamentos feitos só no Guess não aparecem). A receber e recebido do mês: menu Relatórios.${_gCarga ? ` Comparação com o Guess: posição de ${br(_gCarga.dados_ate)} (último backup carregado).` : ''}</div>`;
@@ -180,7 +181,7 @@
       if (_f.situ === 'ignorados' && s !== 'ignorado') return false;
       if (_f.situ === 'corrigidos' && s !== 'corrigido') return false;
       if (_f.grupo && a.grupo !== _f.grupo) return false;
-      if (_f.grav && String(a.gravidade) !== _f.grav) return false;
+      if (_f.grav ? String(a.gravidade) !== _f.grav : a.gravidade === 0) return false;   // sem filtro de gravidade, as que conferem com o Guess ficam fora
       if (_f.tipo && a.tipo !== _f.tipo) return false;
       if (_f.ctrs && !_f.ctrs.includes(a.chave)) return false;
       if (q) { const c = _ctr.get(a.contrato) || {}; return [a.contrato || '', c.codigo_auxiliar, a.guess, c.endereco, c.locatario_nome, a.titulo, a.detalhe].some(v => String(v || '').toLowerCase().includes(q)); }
@@ -196,7 +197,7 @@
     const mostra = L.slice(0, 400);
     el.innerHTML = cab('Conferência', 'O que parece errado no Imoview antes de virar boleto ou repasse. Cada pendência traz como corrigir; marque como corrigido ou ignore com motivo.' + (_gCarga ? ` Guess × Imoview: Guess na posição de ${br(_gCarga.dados_ate)}.` : '')) +
       `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">${chip('grupo', '', 'Todos')}${Object.entries(GRUPOS).map(([g, [lb]]) => chip('grupo', g, lb)).join('')}
-        <span style="width:10px"></span>${chip('grav', '', 'Qualquer gravidade')}${chip('grav', '3', 'Alta')}${chip('grav', '2', 'Média')}${chip('grav', '1', 'Info')}
+        <span style="width:10px"></span>${chip('grav', '', 'Qualquer gravidade')}${chip('grav', '3', 'Alta')}${chip('grav', '2', 'Média')}${chip('grav', '1', 'Info')}${chip('grav', '0', 'Confere com o Guess')}
         ${_f.ctrs ? `<button class="btn btn-p bsm" title="Tirar o recorte" onclick="Financeiro.filtrar({ctrs:null,ctrsLb:''})">${esc(_f.ctrsLb)} ✕</button>` : ''}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
         <select class="fc" style="max-width:340px;padding:6px 8px;font-size:13px" onchange="Financeiro.filtrar({tipo:this.value})"><option value="">Todos os tipos de pendência</option>${Object.entries(tipos).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => `<option value="${k}" ${_f.tipo === k ? 'selected' : ''}>${esc(v.t)} (${v.n})</option>`).join('')}</select>
@@ -528,7 +529,7 @@
     bonificacao: { nome: 'Bonificação (desconto)', pronto: false }, taxa_adm: { nome: 'Taxa de administração', pronto: false },
     repasse_ted: { nome: 'Forma de repasse → TED', pronto: false }, linha_dup: { nome: 'Linha repetida no boleto', pronto: false },
     // 30/11: montado na tela "Retorno do banco" (não pelo botão Novo lote)
-    baixa_repasse: { nome: 'Baixa de repasses (Pagamentos PP)', pronto: true, viaRetorno: true, desc: 'Quita o repasse do proprietário no Imoview (data do pagamento do Guess), só depois do boleto do locatário baixado e com o valor igual ao do Guess.' },
+    baixa_repasse: { nome: 'Baixa de repasses', pronto: true, viaRetorno: true, desc: 'Quita o repasse do proprietário no Imoview (data do pagamento do Guess), só depois do boleto do locatário baixado e com o valor igual ao do Guess.' },
     baixa_boleto: { nome: 'Baixa de boletos (retorno do banco)', pronto: true, viaRetorno: true, desc: 'Quita a cobrança do locatário no Imoview com o valor e a data do crédito do retorno do banco. Encargos do Imoview zerados (pago em dia) ou = juros cobrados pelo banco. O repasse não é mexido.' },
   };
   // antes → depois de cada item, em texto (tela do lote e planilha)
@@ -571,6 +572,7 @@
       `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(TIPOS_LOTE).map(([k, t]) => t.viaRetorno ? `<button class="btn btn-o bsm" onclick="goTo('fin-retorno')">${esc(t.nome)} → Retorno do banco</button>` : t.pronto
           ? `<button class="btn btn-p bsm" onclick="Financeiro.loteNovo('${k}')">＋ Novo lote: ${esc(t.nome)}</button>`
           : `<button class="btn btn-o bsm" disabled title="Ainda não programado — entra depois de testado">${esc(t.nome)} (em breve)</button>`).join('')}
+        <button class="btn btn-p bsm" onclick="Financeiro.loteRepGuess(this)" title="Repasses que o Guess já pagou (backup) e continuam em aberto no Imoview — risco de pagar 2 vezes por TED">＋ Repasses já pagos no Guess</button>
         <button class="btn btn-o bsm" onclick="Financeiro.loteComo()">Como executar no Imoview</button></div>
       <div class="tw tbl"><table><thead><tr><th>Lote</th><th>Tipo</th><th>Situação</th><th>Criado</th><th>Aprovado</th><th>Resultado</th></tr></thead><tbody>
       ${_lotes.length ? _lotes.map(l => { const s = SITL[l.situacao] || SITL.rascunho, r = l.resumo || {};
@@ -599,6 +601,50 @@
         <div style="text-align:right;margin-top:12px"><button class="btn btn-p" onclick="this.closest('[style*=fixed]').remove()">Fechar</button></div></div></div>`;
     document.body.appendChild(box.firstElementChild);
   }
+  // ── repasses já pagos pelo Guess (backup) e em aberto no Imoview (30/11) ──
+  // Pendência "guess_repasse_aberto": o proprietário já recebeu pelo Guess, mas o repasse segue aberto no Imoview → risco de TED em dobro.
+  // Entra no lote só o repasse (por proprietário e mês) cujo valor no Imoview = soma paga pelo Guess àquele proprietário naquele mês,
+  // com o locatário já quitado no Imoview. Executa com o mesmo tipo baixa_repasse (data = pagamento no Guess).
+  async function loteRepGuess(btn) {
+    if (!podeCorrigirFinanceiroEmLote()) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Montando…'; }
+    try {
+      await carregar(true);
+      const corte = (_gCarga || {}).dados_ate; if (!corte) throw new Error('base do Guess não carregada');
+      const al = _alertas.filter(a => a.tipo === 'guess_repasse_aberto' && situ(a) !== 'ignorado' && a.guess);
+      if (!al.length) { toast('Nenhuma pendência de repasse pago no Guess e aberto no Imoview.', 'ok'); return; }
+      const gDe = new Map(al.map(a => [a.contrato, a.guess])), gs = [...new Set(al.map(a => a.guess))], cts = [...gDe.keys()], GB = new Map(), M = [];
+      for (let i = 0; i < gs.length; i += 150) (await todos('guess_fin_boletos', `?select=contrato,competencia,repasses&contrato=in.(${gs.slice(i, i + 150).join(',')})`))
+        .forEach(b => { const k = b.contrato + '|' + b.competencia; if (!GB.has(k)) GB.set(k, []); GB.get(k).push(...(b.repasses || [])); });
+      for (let i = 0; i < cts.length; i += 150) M.push(...await todos('fin_movimentos', `?select=codigo,contrato,vencimento,pagamento,quitacoes,repasses&contrato=in.(${cts.slice(i, i + 150).join(',')})${LOC}&vencimento=lte.${corte}`));
+      const itens = [], fora = { dono: 0, valor: 0 }, vistos = new Set();
+      for (const m of M) {
+        if (!pagoEm(m)) continue;
+        const g = gDe.get(m.contrato), comp = m.vencimento.slice(0, 7), gr = (GB.get(g + '|' + comp) || []).filter(r => r.pago_em && r.pago_em <= corte);
+        if (!gr.length) continue;
+        for (const r of (m.repasses || []).filter(r => (r.saldo || 0) < 0 && !r.pagamento)) {
+          const best = gr.map(x => ({ x, s: nomeSim(x.nome, r.nome) })).sort((a, b) => b.s - a.s)[0];
+          if (!best || best.s < 0.5) { fora.dono++; continue; }
+          const doDono = gr.filter(x => x.proprietario === best.x.proprietario), gv = +soma(doDono, x => x.valor).toFixed(2), iv = +(-Number(r.saldo)).toFixed(2);
+          if (Math.abs(gv - iv) > 0.02) { fora.valor++; continue; }
+          const chave = `G${g}|${comp}|${r.cliente}`; if (vistos.has(chave)) continue; vistos.add(chave);
+          const data = doDono.map(x => x.pago_em).sort().pop();
+          itens.push({ contrato: m.contrato, antes: { movimento: m.codigo, cliente: r.cliente, vencimento: m.vencimento, valor: iv, prop_guess: best.x.proprietario },
+            depois: { chave, valor_pago: gv, data }, motivo: `Repasse já pago pelo Guess em ${br(data)} (backup até ${br(corte)})` });
+        }
+      }
+      if (!itens.length) { toast(`Nenhum repasse bate com o Guess (${fora.dono} sem proprietário que case, ${fora.valor} com valor diferente).`, 'err'); return; }
+      if (!confirm(`${itens.length} repasses já pagos pelo Guess batem com o Imoview (${R$(soma(itens, i => i.depois.valor_pago))}).\nFicam fora, para baixar à mão: ${fora.dono} sem proprietário que case pelo nome e ${fora.valor} com valor diferente.\n\nMontar o lote como rascunho?`)) return;
+      const resp = await db._fetch(SBU + '/rest/v1/fin_lotes?select=id', { method: 'POST', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ tipo: 'baixa_repasse', titulo: `Repasses já pagos no Guess (backup até ${br(corte)}) — ${itens.length} repasses`, criado_por: quem() }) });
+      const b = await resp.json().catch(() => null); if (!resp.ok) throw new Error((b && b.message) || resp.status);
+      const id = b[0].id, r2 = await db._fetch(SBU + '/rest/v1/fin_lote_itens', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(itens.map(i => ({ lote_id: id, ...i }))) });
+      if (!r2.ok) { await db._fetch(SBU + '/rest/v1/fin_lotes?id=eq.' + id, { method: 'DELETE' }); throw new Error('itens não gravados (' + r2.status + ')'); }
+      toast(`Lote ${id} montado como rascunho. Confira e aprove.`, 'ok'); await lotes(); loteAbrir(id);
+    } catch (e) { toast('Erro: ' + e.message, 'err'); }
+    finally { if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = '＋ Repasses já pagos no Guess'; } }
+  }
+
   // ── novo lote ──
   async function loteNovo(tipo) {
     _novo = { tipo, titulo: '', motivo: 'Correção da data do próximo reajuste — lote do portal NSP', itens: [] };
@@ -1110,6 +1156,6 @@
     if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-retorno') { if (_retAb) retAbrir(_retAb.r.id); else retorno(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
   }
   window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, filtrarRemessa, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir,
-    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv,
+    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv, loteRepGuess,
     retorno, retSubir, retAbrir, retFiltro, retMarcar, retLote, retExcluir, retCsv };
 })();

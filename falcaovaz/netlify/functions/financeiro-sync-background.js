@@ -144,7 +144,7 @@ function conferir(ctrs, movs, hoje) {
     if (imob.length) add(c, 'repasse', 'repasse_imob', 2, '', imob.length === c.locadores.filter(l => l.percentual > 0).length ? 'Repasse fica na imobiliária (nenhum proprietário recebe por TED)' : 'Parte dos proprietários com repasse "Na imobiliária"', imob.map(l => `${l.nome} (${l.percentual}%)`).join(' · '));
     const sp = c.locadores.reduce((s, l) => s + (l.percentual || 0), 0);
     if (c.locadores.length && Math.abs(sp - 100) > 0.01) add(c, 'repasse', 'percentual', 3, '', `Participação dos proprietários soma ${sp.toLocaleString('pt-BR')}%`, c.locadores.map(l => `${l.nome} ${l.percentual}%`).join(' · '));
-    if (c.taxa_adm === 0 && /%/.test(c.tipo_taxa_adm)) add(c, 'repasse', 'taxa_zero', 1, '', 'Taxa de administração 0%');
+    if (c.taxa_adm === 0 && /%/.test(c.tipo_taxa_adm)) add(c, 'repasse', 'taxa_zero', 2, '', 'Taxa de administração 0%');   // 30/11: média (Rodrigo desconfia de erro)
     // cadastro
     if (c.data_proximo_reajuste && c.data_proximo_reajuste < hojeS) add(c, 'cadastro', 'reajuste_vencido', 3, '', 'Data do próximo reajuste já passou', `Reajuste previsto para ${c.data_proximo_reajuste.split('-').reverse().join('/')} (${c.indice_reajuste})`);
     if (c.data_proximo_reajuste && c.guess_prox_reajuste) {
@@ -211,7 +211,8 @@ function conferirGuess(ctrs, movs, gc, gb, corte, hoje) {
         // reajuste PÓS: Guess cobra o reajuste no boleto do mês seguinte ao aniversário; o backup do Guess pode ser anterior ao reajuste
         const am = k.prox_reajuste ? +k.prox_reajuste.slice(5, 7) : 0, cm = +comp.slice(5, 7), dm = am ? (((cm - am) % 12) + 12) % 12 : 99;
         const reaj = ia > ga && ia / ga - 1 < 0.15 && dm <= 2;
-        add(c, g, reaj ? 'guess_reajuste_mes' : 'guess_aluguel', reaj ? 1 : 2, reaj ? `Aluguel de ${mmaa(comp)} já reajustado no Imoview` : `Aluguel de ${mmaa(comp)} diferente do Guess`,
+        add(c, g, reaj ? 'guess_reajuste_mes' : 'guess_aluguel', reaj ? 0 : 2,   // gravidade 0 = confere (Imoview certo, Guess com backup anterior ao reajuste)
+        reaj ? `Aluguel de ${mmaa(comp)} já reajustado no Imoview` : `Aluguel de ${mmaa(comp)} diferente do Guess`,
           `Imoview ${R$(ia)} × Guess ${R$(ga)} (diferença ${R$(ia - ga)}, ${((ia / ga - 1) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)${am ? ` · aniversário no Guess: ${brD(k.prox_reajuste).slice(3)}` : ''}`, ia - ga, comp);
       }
       if (bs.length) { const ib = bonif(prox), gbn = bs.reduce((s, b) => s + (+b.bonificacao || 0), 0);
@@ -301,11 +302,15 @@ exports.handler = async (event) => {
           if (!Array.isArray(r)) throw new Error('ler ' + path.split('?')[0]); out.push(...r); if (r.length < 1000) return out; } };
         const ate = fimMes(hoje, 4).toISOString().slice(0, 7);
         const gc = await todas('guess_fin_contratos?select=*&order=contrato');
-        const gb = await todas(`guess_fin_boletos?select=contrato,competencia,vencimento,status,pagamento,aluguel,bonificacao,total_pago,repasses&competencia=gte.2025-12&competencia=lte.${ate}&order=documento`);
+        const gb = await todas(`guess_fin_boletos?select=contrato,competencia,vencimento,status,pagamento,aluguel,bonificacao,total_pago,irrf,repasses&competencia=gte.2025-12&competencia=lte.${ate}&order=documento`);
         const hist = await todas(`fin_movimentos?select=codigo,contrato,vencimento,pagamento,quitacoes,repasses,detalhes&tipo_cliente=like.Locat*&vencimento=gte.2025-12-01&vencimento=lte.${carga.dados_ate}&order=codigo`);
         const movsG = hist.concat(janela.filter(m => /^locat/i.test(m.tipo_cliente) && m.vencimento > carga.dados_ate));
         const ag = conferirGuess(ctrs, movsG, gc, gb, carga.dados_ate, hoje);
         alertas = alertas.concat(ag); res.guess = `${ag.length} pendências (Guess até ${carga.dados_ate})`;
+        // IRRF: se o Guess também não retinha neste contrato, não é erro da migração → gravidade 0 (confere com o Guess; pergunta para a contabilidade)
+        const gIr = new Set(gb.filter(b => +b.irrf > 0).map(b => b.contrato)), gAt = new Set(gc.map(k => k.contrato)), auxDe = new Map(ctrs.map(c => [c.codigo, auxN(c)]));
+        alertas = alertas.map(a => { if (a.tipo !== 'irrf') return a; const g = auxDe.get(a.contrato);
+          return g && gAt.has(g) && !gIr.has(g) ? { ...a, gravidade: 0, detalhe: 'Igual ao Guess: lá também não havia retenção. Confirmar com a contabilidade se este locatário PJ deve reter.' } : a; });
       }
     } catch (e) { res.guess_erro = String(e.message).slice(0, 150); console.error('[financeiro-sync] guess', e.message); }
     alertas = alertas.map(a => res.guess ? { guess: null, ...a, atualizado_em: agora } : { ...a, atualizado_em: agora });   // coluna guess só existe depois do SQL da fase 4

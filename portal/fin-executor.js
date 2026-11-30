@@ -12,7 +12,7 @@
   const TESTE = location.hostname === 'localhost';   // só para o teste local do executor
   if (!TESTE && !/(^|\.)imoview\.com\.br$/.test(location.hostname)) { alert('Abra o Imoview (app.imoview.com.br), entre com o seu usuário e clique de novo no favorito.'); return; }
   const FN = TESTE ? '/fn' : 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-lote';
-  const VERSAO = '2026-11-30b';
+  const VERSAO = '2026-11-30c';
 
   // espera que não dorme em aba de fundo (o navegador atrasa setTimeout em abas escondidas)
   const wk = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' })));
@@ -146,10 +146,10 @@
       if (!(rp.Valor < 0)) return { situacao: 'pulado', mensagem: 'repasse com saldo devedor do proprietário; nada gravado' };
       if (Math.abs(-rp.Valor - valor) > 0.02) return { situacao: 'pulado', mensagem: `repasse no Imoview ${fmt(-rp.Valor)} ≠ Guess ${fmt(valor)}; nada gravado` };
       await post('Movimento/Quitar', { DataQuitacao: dataQ, Movimentos: [{ CodigoMovimento: String(rp.CodigoMovimento), CodigoCliente: String(rp.CodigoCliente), TipoEnvolvido: '2' }],
-        Quitacoes: [{ FormaQuitacao: '7', ValorQuitacao: brv(valor), CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: null, ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
+        Quitacoes: [{ FormaQuitacao: '7', ValorQuitacao: brv(-rp.Valor),   // o valor do Imoview (confere com o Guess até R$ 0,02 acima) CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: null, ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
           ChequeNumeroContaQuitacao: null, ChequeNumeroQuitacao: null, NumeroParcelasQuitacao: null, InformacoesComplementaresQuitacao: null }], QuitacaoManualComCancelamento: false });
       if ((await doMes()).some(x => String(x.CodigoMovimento) === String(rp.CodigoMovimento))) return { situacao: 'erro', mensagem: 'mandei quitar, mas o repasse continua em aberto' };
-      return { situacao: 'ok', mensagem: `repasse de ${venc}: quitado ${fmt(valor)} em ${dataQ}` };
+      return { situacao: 'ok', mensagem: `repasse de ${venc}: quitado ${fmt(-rp.Valor)} em ${dataQ}` };
     },
     // Baixa de boleto pelo retorno do banco: acha a cobrança EM ABERTO do locatário com o vencimento do boleto, confere que o valor do mês
     // (sem multa/juros/correção) = valor do boleto, zera os encargos (ou põe os juros cobrados pelo banco), confere total = valor pago e
