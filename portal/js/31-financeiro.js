@@ -137,12 +137,12 @@
         `<div class="sg">${kpi('#1d4ed8', 'A receber em 30 dias', R$(aVencer.reduce((s, m) => s + (m.saldo || 0), 0)), aVencer.length + ' cobranças', "Financeiro.relAbrir('receber')")}
           ${kpi('#16a34a', 'Recebido no mês', R$(recebMes), 'baixas com data neste mês', "Financeiro.relAbrir('recebido')")}
           ${kpi('#047857', 'Repasses a pagar', R$(repPend.reduce((s, r) => s - (r.saldo || 0), 0)), repPend.length + ' com o locatário já pago' + (repAtras.length ? ` · <b style="color:#b91c1c">${repAtras.length} vencidos</b>` : ''), "Financeiro.relAbrir('repasses')")}
-          ${kpi('#b91c1c', 'Pontos de atenção', abertos.length, abertos.filter(a => a.gravidade === 3).length + ' de gravidade alta', "goTo('fin-conferencia')")}</div>
+          ${kpi('#b91c1c', 'Pendências', abertos.length, abertos.filter(a => a.gravidade === 3).length + ' de gravidade alta', "goTo('fin-conferencia')")}</div>
         <div class="card" style="padding:14px 16px;margin-top:12px"><div style="font-weight:700;margin-bottom:8px">Conferência por assunto</div>
           ${Object.entries(GRUPOS).map(([g, [lb, cor, fundo]]) => { const L = porGrupo(g); const tipos = {}; L.forEach(a => { tipos[a.tipo] = (tipos[a.tipo] || 0) + 1; });
             const nomes = {}; L.forEach(a => { nomes[a.tipo] = nomeTipo(a.tipo, a); });
             return `<div style="padding:8px 0;border-top:1px solid #f1f5f9"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="Financeiro.filtrar({grupo:'${g}',tipo:''});goTo('fin-conferencia')">
-              <span>${pill(lb, cor, fundo)} <b>${L.length}</b> ponto(s)</span><span style="font-size:12px;color:#64748b">ver →</span></div>
+              <span>${pill(lb, cor, fundo)} <b>${L.length}</b> pendência(s)</span><span style="font-size:12px;color:#64748b">ver →</span></div>
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${Object.keys(nomes).map(t => `<a href="#" style="font-size:12px" onclick="Financeiro.filtrar({grupo:'${g}',tipo:'${t}'});goTo('fin-conferencia');return false">${esc(nomes[t])} (${tipos[t]})</a>`).join(' · ')}</div></div>`; }).join('')}
         </div>
         <div style="font-size:12px;color:#64748b;margin-top:10px">${_ctr.size} contratos ativos no Imoview. Os números de recebimento e repasse refletem o que está baixado no Imoview (pagamentos feitos só no Guess não aparecem).${_gCarga ? ` Comparação com o Guess: posição de ${br(_gCarga.dados_ate)} (último backup carregado).` : ''}</div>`;
@@ -177,15 +177,15 @@
     const tipos = {}; base.forEach(a => { if (!tipos[a.tipo]) tipos[a.tipo] = { n: 0, t: nomeTipo(a.tipo, a) }; tipos[a.tipo].n++; });
     const chip = (k, v, lb) => `<button class="btn ${_f[k] === v ? 'btn-p' : 'btn-o'} bsm" onclick="Financeiro.filtrar({${k}:'${v}'${k === 'grupo' ? ",tipo:''" : ''}})">${lb}</button>`;
     const mostra = L.slice(0, 400);
-    el.innerHTML = cab('Conferência', 'O que parece errado no Imoview antes de virar boleto ou repasse. Cada ponto traz como corrigir; marque como corrigido ou ignore com motivo.' + (_gCarga ? ` Guess × Imoview: Guess na posição de ${br(_gCarga.dados_ate)}.` : '')) +
+    el.innerHTML = cab('Conferência', 'O que parece errado no Imoview antes de virar boleto ou repasse. Cada pendência traz como corrigir; marque como corrigido ou ignore com motivo.' + (_gCarga ? ` Guess × Imoview: Guess na posição de ${br(_gCarga.dados_ate)}.` : '')) +
       `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">${chip('grupo', '', 'Todos')}${Object.entries(GRUPOS).map(([g, [lb]]) => chip('grupo', g, lb)).join('')}
         <span style="width:10px"></span>${chip('grav', '', 'Qualquer gravidade')}${chip('grav', '3', 'Alta')}${chip('grav', '2', 'Média')}${chip('grav', '1', 'Info')}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-        <select class="fc" style="max-width:340px;padding:6px 8px;font-size:13px" onchange="Financeiro.filtrar({tipo:this.value})"><option value="">Todos os tipos de ponto</option>${Object.entries(tipos).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => `<option value="${k}" ${_f.tipo === k ? 'selected' : ''}>${esc(v.t)} (${v.n})</option>`).join('')}</select>
+        <select class="fc" style="max-width:340px;padding:6px 8px;font-size:13px" onchange="Financeiro.filtrar({tipo:this.value})"><option value="">Todos os tipos de pendência</option>${Object.entries(tipos).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => `<option value="${k}" ${_f.tipo === k ? 'selected' : ''}>${esc(v.t)} (${v.n})</option>`).join('')}</select>
         <select class="fc" style="max-width:170px;padding:6px 8px;font-size:13px" onchange="Financeiro.filtrar({situ:this.value})">${[['abertos', 'Em aberto'], ['corrigidos', 'Marcados como corrigidos'], ['ignorados', 'Ignorados'], ['todos', 'Todos']].map(([v, l]) => `<option value="${v}" ${_f.situ === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <input class="fc" placeholder="🔍 Contrato, nº Guess, endereço ou locatário" value="${esc(_f.busca)}" style="max-width:300px;padding:6px 12px;font-size:13px" oninput="Financeiro.buscar(this.value)">
         <button class="btn btn-o bsm" onclick="Financeiro.csv()">Baixar planilha (${L.length})</button></div>
-      <div class="tw tbl"><table><thead><tr><th>Contrato</th><th>Imóvel / locatário</th><th>Ponto de atenção</th><th>Mês</th><th style="width:150px"></th></tr></thead><tbody>
+      <div class="tw tbl"><table><thead><tr><th>Contrato</th><th>Imóvel / locatário</th><th>Pendência</th><th>Mês</th><th style="width:150px"></th></tr></thead><tbody>
       ${mostra.length ? mostra.map(a => { const c = _ctr.get(a.contrato) || {}, g = GRUPOS[a.grupo] || ['', '#475569', '#f1f5f9'], gv = GRAV[a.gravidade] || GRAV[1], t = _trat[a.chave];
         return `<tr><td>${a.contrato ? `<a href="#" onclick="Financeiro.ficha(${a.contrato});return false"><b>${a.contrato}</b></a>` : '<span style="color:#94a3b8">sem contrato</span>'}${c.codigo_auxiliar || a.guess ? `<br><small style="color:#64748b">Guess ${esc(c.codigo_auxiliar || a.guess)}</small>` : ''}</td>
           <td style="font-size:13px">${esc(c.endereco || (a.contrato ? '—' : 'não está ativo no Imoview'))}<br><small style="color:#64748b">${esc(c.locatario_nome || '')}</small></td>
@@ -195,7 +195,7 @@
           <td style="font-size:12px">${comp(a.competencia)}</td>
           <td style="text-align:right;white-space:nowrap">${t ? `<button class="btn btn-o bsm" onclick="Financeiro.desfazer('${esc(a.chave)}')">Desfazer</button>`
             : `<button class="btn btn-o bsm" title="Corrigi no Imoview" onclick="Financeiro.tratar('${esc(a.chave)}','corrigido')">✓ Corrigi</button> <button class="btn btn-o bsm" onclick="Financeiro.tratar('${esc(a.chave)}','ignorado')">Ignorar</button>`}</td></tr>`; }).join('')
-        : '<tr><td colspan="5"><div class="empty"><div class="ei">✅</div><p>Nenhum ponto neste filtro.</p></div></td></tr>'}</tbody></table></div>
+        : '<tr><td colspan="5"><div class="empty"><div class="ei">✅</div><p>Nenhuma pendência neste filtro.</p></div></td></tr>'}</tbody></table></div>
       ${L.length > mostra.length ? `<div style="font-size:12px;color:#64748b;margin-top:6px">Mostrando 400 de ${L.length}. Use os filtros ou baixe a planilha.</div>` : ''}
       <div style="font-size:12px;color:#64748b;margin-top:8px">"✓ Corrigi" some sozinho na próxima atualização se o Imoview confirmar a correção; se continuar aparecendo, fica marcado em laranja. "Ignorar" é para o que está certo assim (ex.: desconto combinado) — informe o motivo.</div>`;
   }
@@ -203,7 +203,7 @@
   let _tb; function buscar(v) { _f.busca = v; clearTimeout(_tb); _tb = setTimeout(() => { renderConf(); const i = document.querySelector('#fin-conferencia-root input.fc'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }, 250); }
   async function tratar(chave, situacao) {
     let motivo = '';
-    if (situacao === 'ignorado') { motivo = prompt('Por que este ponto está certo assim? (fica registrado)'); if (motivo === null) return; if (!motivo.trim()) { toast('Informe o motivo.', 'err'); return; } }
+    if (situacao === 'ignorado') { motivo = prompt('Por que esta pendência está certa assim? (fica registrado)'); if (motivo === null) return; if (!motivo.trim()) { toast('Informe o motivo.', 'err'); return; } }
     try {
       const r = await db._fetch(SBU + '/rest/v1/fin_tratativas?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify({ chave, situacao, motivo: motivo.trim(), por: quem(), em: new Date().toISOString() }) });
       const b = await r.json().catch(() => null); if (!r.ok) throw new Error((b && b.message) || r.status);
@@ -216,7 +216,7 @@
   }
   function csv() {
     const L = filtrados(), q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const linhas = [['Contrato', 'Guess', 'Imóvel', 'Locatário', 'Assunto', 'Gravidade', 'Ponto', 'Detalhe', 'Mês', 'Valor', 'Como corrigir', 'Situação', 'Por', 'Motivo']].concat(L.map(a => { const c = _ctr.get(a.contrato) || {}, t = _trat[a.chave] || {};
+    const linhas = [['Contrato', 'Guess', 'Imóvel', 'Locatário', 'Assunto', 'Gravidade', 'Pendência', 'Detalhe', 'Mês', 'Valor', 'Como corrigir', 'Situação', 'Por', 'Motivo']].concat(L.map(a => { const c = _ctr.get(a.contrato) || {}, t = _trat[a.chave] || {};
       return [a.contrato || '', c.codigo_auxiliar || a.guess || '', c.endereco, c.locatario_nome, (GRUPOS[a.grupo] || [a.grupo])[0], (GRAV[a.gravidade] || [''])[0], a.titulo, a.detalhe, comp(a.competencia), a.valor == null ? '' : String(a.valor).replace('.', ','), a.como_corrigir, t.situacao || 'aberto', t.por || '', t.motivo || '']; }));
     const blob = new Blob(['﻿' + linhas.map(l => l.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'conferencia-financeiro-' + hojeS() + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -270,7 +270,7 @@
             ${campo('Seguro incêndio', si.fim ? `${esc(si.seguradora || '')} até ${br(si.fim)}${si.valor ? ' · ' + R$(si.valor) : ''}` : '')}${campo('Aluguel garantido', esc(c.garantido))}</div>
           <div style="font-weight:700;margin:14px 0 4px">Proprietários</div>
           <table style="width:100%;font-size:13px"><tr style="color:#64748b"><td>Nome</td><td>Participação</td><td>Repasse</td></tr>${(c.locadores || []).map(l => `<tr style="border-top:1px solid #f1f5f9"><td>${esc(l.nome)}${l.pj ? ' <small>(PJ)</small>' : ''}</td><td>${(l.percentual || 0).toLocaleString('pt-BR')}%</td><td style="${/imobili/i.test(l.forma_repasse) && l.percentual > 0 ? 'color:#b91c1c' : ''}">${esc(l.forma_repasse)}</td></tr>`).join('')}</table>
-          ${al.length ? `<div style="font-weight:700;margin:14px 0 4px">Pontos de atenção (${al.length})</div>${al.map(a => { const gv = GRAV[a.gravidade] || GRAV[1], t = _trat[a.chave];
+          ${al.length ? `<div style="font-weight:700;margin:14px 0 4px">Pendências (${al.length})</div>${al.map(a => { const gv = GRAV[a.gravidade] || GRAV[1], t = _trat[a.chave];
             return `<div style="padding:6px 0;border-top:1px solid #f1f5f9;font-size:13px">${pill(gv[0], gv[1], gv[2])} <b>${esc(a.titulo)}</b>${a.competencia ? ' · ' + comp(a.competencia) : ''}${a.detalhe ? '<br>' + esc(a.detalhe) : ''}<br><small style="color:#334155">${esc(a.como_corrigir)}</small>${t ? `<br><small style="color:#64748b">${t.situacao === 'ignorado' ? 'Ignorado' : 'Marcado como corrigido'} por ${esc(t.por)}${t.motivo ? ': ' + esc(t.motivo) : ''}</small>` : ''}</div>`; }).join('')}` : ''}
         </div>
         ${guessHtml}

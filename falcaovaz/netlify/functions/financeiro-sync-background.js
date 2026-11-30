@@ -305,7 +305,7 @@ exports.handler = async (event) => {
         const hist = await todas(`fin_movimentos?select=codigo,contrato,vencimento,pagamento,quitacoes,repasses,detalhes&tipo_cliente=like.Locat*&vencimento=gte.2025-12-01&vencimento=lte.${carga.dados_ate}&order=codigo`);
         const movsG = hist.concat(janela.filter(m => /^locat/i.test(m.tipo_cliente) && m.vencimento > carga.dados_ate));
         const ag = conferirGuess(ctrs, movsG, gc, gb, carga.dados_ate, hoje);
-        alertas = alertas.concat(ag); res.guess = `${ag.length} pontos (Guess até ${carga.dados_ate})`;
+        alertas = alertas.concat(ag); res.guess = `${ag.length} pendências (Guess até ${carga.dados_ate})`;
       }
     } catch (e) { res.guess_erro = String(e.message).slice(0, 150); console.error('[financeiro-sync] guess', e.message); }
     alertas = alertas.map(a => res.guess ? { guess: null, ...a, atualizado_em: agora } : { ...a, atualizado_em: agora });   // coluna guess só existe depois do SQL da fase 4

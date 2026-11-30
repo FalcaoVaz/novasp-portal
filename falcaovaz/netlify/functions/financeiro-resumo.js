@@ -1,6 +1,6 @@
 // Resumo diário do FINANCEIRO por e-mail (29/11/2026 — fase 2 da área do Financeiro no portal).
 // Agendado de segunda a sexta às 8h (netlify.toml), depois da sincronização das 7h40. Lê as tabelas fin_* (cópia do Imoview).
-// Mostra: situação da sincronização, pontos de atenção NOVOS desde o último dia útil, os de gravidade alta em aberto,
+// Mostra: situação da sincronização, pendências NOVAS desde o último dia útil, os de gravidade alta em aberto,
 // repasses a pagar (locatário já pagou), boletos vencendo hoje e o recebido no dia útil anterior.
 // Destinatários: Nogueira + quem está abaixo dele na Gestão (mesma regra de financeiro_pode()), lidos do banco a cada envio.
 // Variáveis: SUPABASE_URL, SUPABASE_KEY, RESEND_API_KEY; FIN_RESUMO_ATIVO=1 liga o envio;
@@ -42,21 +42,21 @@ function montar({ hojeS, ontemS, desdeISO, sync, alertas, trat, ctr, movs }) {
     <h2 style="margin:0 0 4px">Financeiro — resumo de ${br(hojeS)}</h2>
     <p style="color:${desat ? '#b91c1c' : '#64748b'};margin:0 0 12px">${desat ? '⚠️ ' : ''}Dados do Imoview de ${sync.fim ? new Date(sync.fim).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '—'}${/^erro/.test(sync.situacao || '') ? ' · última atualização falhou: ' + esc(sync.situacao) : ''}</p>
     <table style="border-collapse:separate;border-spacing:6px;width:100%"><tr>
-      ${kpi('Pontos novos', novos.length, abertos.length + ' em aberto no total')}${kpi('Gravidade alta', altos.length, 'em aberto')}
+      ${kpi('Pendências novas', novos.length, abertos.length + ' em aberto no total')}${kpi('Gravidade alta', altos.length, 'em aberto')}
       ${kpi('Repasses a pagar', R$(repPend.reduce((s, x) => s - x.r.saldo, 0)), `${repPend.length} (${repVenc.length} vencidos ou vencendo hoje)`)}
       ${kpi('Boletos vencendo hoje', vencHoje.length, R$(vencHoje.reduce((s, m) => s + totalMov(m), 0)))}${kpi('Recebido em ' + br(ontemS).slice(0, 5), R$(recebOntem.reduce((s, q) => s + (q.valor || 0), 0)), recebOntem.length + ' baixas')}</tr></table>
-    <h3>🆕 Pontos de atenção novos (${novos.length})</h3>
+    <h3>🆕 Pendências novas (${novos.length})</h3>
     ${novos.length ? `<p style="font-size:13px;color:#334155">${Object.entries(porTipo).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${esc(NOMES[t] || t)}: <b>${n}</b>`).join(' · ')}</p>` : ''}
-    ${tab(['Contrato', 'Ponto', 'Mês'], novos.slice(0, 40).map(a => [ct(a.contrato), `${a.gravidade === 3 ? '🔴 ' : a.gravidade === 2 ? '🟠 ' : ''}<b>${esc(a.titulo)}</b>${a.detalhe ? '<br>' + esc(a.detalhe) : ''}`, a.competencia ? a.competencia.slice(5, 7) + '/' + a.competencia.slice(0, 4) : '']))}
+    ${tab(['Contrato', 'Pendência', 'Mês'], novos.slice(0, 40).map(a => [ct(a.contrato), `${a.gravidade === 3 ? '🔴 ' : a.gravidade === 2 ? '🟠 ' : ''}<b>${esc(a.titulo)}</b>${a.detalhe ? '<br>' + esc(a.detalhe) : ''}`, a.competencia ? a.competencia.slice(5, 7) + '/' + a.competencia.slice(0, 4) : '']))}
     ${novos.length > 40 ? `<p style="font-size:12px;color:#64748b">… e mais ${novos.length - 40} no portal.</p>` : ''}
     <h3>🔴 Gravidade alta em aberto (${altos.length})</h3>
-    ${tab(['Contrato', 'Ponto'], altos.slice(0, 20).map(a => [ct(a.contrato), `<b>${esc(a.titulo)}</b>${a.detalhe ? '<br>' + esc(a.detalhe) : ''}`]))}
+    ${tab(['Contrato', 'Pendência'], altos.slice(0, 20).map(a => [ct(a.contrato), `<b>${esc(a.titulo)}</b>${a.detalhe ? '<br>' + esc(a.detalhe) : ''}`]))}
     <h3>💸 Repasses vencidos ou vencendo hoje, com o locatário já pago (${repVenc.length})</h3>
     ${tab(['Vencimento', 'Proprietário', 'Contrato', 'Valor'], repVenc.slice(0, 30).map(x => [br(x.r.vencimento), esc(x.r.nome), ct(x.m.contrato), R$(-x.r.saldo) + (x.r.bloqueado ? ' <b style="color:#b91c1c">bloqueado</b>' : '')]))}
     <p style="font-size:13px;color:#334155">📅 ${reaj.length} contrato(s) com reajuste neste mês.</p>
     <p style="margin-top:18px"><a href="https://novasp.netlify.app">Abrir o portal → Financeiro</a> (Conferência para tratar os pontos, Relatórios para as planilhas)</p>
-    <p style="font-size:12px;color:#64748b">Pontos marcados como "Corrigi" ou "Ignorar" no portal não entram neste resumo.</p></div>`;
-  const assunto = `Financeiro ${br(hojeS).slice(0, 5)}: ${novos.length} ponto(s) novo(s), ${repVenc.length} repasse(s) vencido(s)` + (desat ? ' — ⚠️ dados desatualizados' : '');
+    <p style="font-size:12px;color:#64748b">Pendências marcadas como "Corrigi" ou "Ignorar" no portal não entram neste resumo.</p></div>`;
+  const assunto = `Financeiro ${br(hojeS).slice(0, 5)}: ${novos.length} pendência(s) nova(s), ${repVenc.length} repasse(s) vencido(s)` + (desat ? ' — ⚠️ dados desatualizados' : '');
   return { html, assunto, n: { novos: novos.length, altos: altos.length, repPend: repPend.length, repVenc: repVenc.length, vencHoje: vencHoje.length } };
 }
 
