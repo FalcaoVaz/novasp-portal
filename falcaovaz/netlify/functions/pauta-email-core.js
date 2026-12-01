@@ -2,9 +2,10 @@
 // (inclui as sugestões que o Rodrigo aprovou) e a notícia da quinzena aprovada. Usado por pauta-email.js (agendada, 7h30 de SP,
 // só com PAUTA_EMAIL_ATIVO=1) e por pauta-email-teste.js (botão do portal, manda só para o admin que pediu).
 // Não é função para chamar direto: o handler abaixo devolve 404.
-const ORDEM = ['felippe', 'emilia', 'renata', 'christiane', 'quarta', 'juridico', 'locacao'];
+const ORDEM = ['terca', 'felippe', 'emilia', 'renata', 'christiane', 'quarta', 'juridico', 'locacao'];
 // mesma configuração do portal (js/08-pauta.js) — dia, hora e participantes
 const REU = {
+  terca:      { aba: 'PAUTA_TERCA',      dow: 2, q: null,  hora: '15:00', titulo: 'Reunião de Marketing',   pag: 'Pauta Mkt',                  part: ['Rodrigo Falcão Vaz', 'Thais', 'Anderson'] },
   felippe:    { aba: 'PAUTA_FELIPPE',    dow: 4, q: 'p5a', hora: '10:00', titulo: '1:1 Felippe',            pag: 'Pauta Vendas — Felippe',     part: ['Rodrigo Falcão Vaz', 'Felippe'] },
   emilia:     { aba: 'PAUTA_EMILIA',     dow: 4, q: 'p5a', hora: '11:00', titulo: '1:1 Emília',             pag: 'Pauta Vendas — Emilia',      part: ['Rodrigo Falcão Vaz', 'Emilia'] },
   renata:     { aba: 'PAUTA_RENATA',     dow: 4, q: 'p5b', hora: '10:00', titulo: '1:1 Renata (Moema)',     pag: 'Pauta Vendas — Renata',      part: ['Rodrigo Falcão Vaz', 'Renata Navarro'] },

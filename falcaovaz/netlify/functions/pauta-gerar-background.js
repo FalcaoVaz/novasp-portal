@@ -18,10 +18,12 @@ const REUNIOES = {
   quarta:     { aba: 'PAUTA_QUARTA',     dow: 3, quinzenal: 'adm',   area: 'adm',      titulo: 'Administração' },
   juridico:   { aba: 'PAUTA_JURIDICO',   dow: 3, quinzenal: 'jur',   area: 'juridico', titulo: 'Jurídico' },
   locacao:    { aba: 'PAUTA_LOCACAO',    dow: 5, quinzenal: null,    area: 'locacao',  titulo: 'Follow-up de locação' },
+  terca:      { aba: 'PAUTA_TERCA',      dow: 2, quinzenal: null,    area: 'mkt',      titulo: 'Marketing' },   // 02/12/2026
 };
 const EQUIPES_VENDA = ['Equipe Felippe', 'Equipe Emília Vitória', 'Equipe Águia', 'Equipe Fenix', 'Equipe Christiane'];
 const NOTICIA_AREAS = { vendas: 'mercado imobiliário residencial de venda em São Paulo (preços, lançamentos, crédito imobiliário, juros, financiamento, ITBI)',
   juridico: 'direito imobiliário no Brasil (lei do inquilinato, condomínio, decisões do STJ/TJSP sobre locação e compra e venda, despejo, cartórios, reforma tributária no imobiliário)',
+  mkt: 'marketing imobiliário no Brasil (portais Grupo ZAP/OLX, Imovelweb, Chaves na Mão, anúncios no Meta/Google, uso de IA em anúncios, comportamento de quem procura imóvel)',
   adm: 'administração de imóveis e condomínios no Brasil (custos de manutenção, seguros, IGP-M/IPCA e reajustes, inadimplência, regras de condomínio, tecnologia para imobiliárias)' };
 
 // ── datas (America/Sao_Paulo = UTC−3, sem horário de verão) ──
@@ -71,7 +73,7 @@ exports.handler = async (event) => {
 
   // ── dados do Intelligence (venda + locação) ──
   let INT = null;
-  const vendasOuLoc = so.some(k => ['vendas', 'locacao', 'adm'].includes(REUNIOES[k].area));
+  const vendasOuLoc = so.some(k => ['vendas', 'locacao', 'adm', 'mkt'].includes(REUNIOES[k].area));
   if (vendasOuLoc) {
     try {
       const seg = process.env.PAUTA_SECRET || ''; if (seg.length < 32) throw new Error('PAUTA_SECRET não configurado');
@@ -131,6 +133,46 @@ exports.handler = async (event) => {
       if (cvo && aP.leads >= 30 && cv < cvo * 0.75) sug.push({ chave: `conversao|${eq}|${mP}`, gravidade: 2, titulo: `Conversão de lead em visita da ${eq} abaixo das outras equipes em ${nomeMes(mP)}`,
         detalhe: `${(cv * 100).toFixed(1)}% (${aP.visitas} visitas / ${aP.leads} leads) × ${(cvo * 100).toFixed(1)}% na média das outras equipes.`, dados: { valor: cv, meta: cvo, pior: 'menor' } });
     }
+    return { blocos, sug };
+  }
+
+  // ── marketing (02/12/2026): leads, visitas e conversão por canal; Farol dos anúncios ──
+  function mkt() {
+    const blocos = [], sug = [];
+    if (!INT) return { blocos: [{ titulo: 'Marketing', itens: [{ rotulo: 'Números do Intelligence indisponíveis agora', valor: '—' }] }], sug };
+    const C = INT.canais || [], FIN = { venda: 'venda', locacao: 'locação' };
+    const de = (mes, fin) => C.filter(x => x.mes === mes && x.finalidade === fin);
+    for (const fin of ['venda', 'locacao']) {
+      const atual = de(mA, fin), ant = de(mP, fin);
+      const canais = [...new Set(C.filter(x => x.finalidade === fin).map(x => x.canal))];
+      const lin = canais.map(c => {
+        const a = atual.find(x => x.canal === c) || { leads: 0, visitas: 0 }, p = ant.find(x => x.canal === c) || { leads: 0, visitas: 0 };
+        const m3 = media3(m => (de(m, fin).find(x => x.canal === c) || { leads: 0 }).leads);
+        return { c, a, p, m3, ritmo: a.leads / fracMes, conv: p.leads ? p.visitas / p.leads : 0 };
+      }).filter(x => x.m3 >= 5 || x.a.leads >= 5).sort((x, y) => y.m3 - x.m3);
+      const totA = lin.reduce((s, x) => s + x.a.leads, 0), totP = ant.reduce((s, x) => s + x.leads, 0), visP = ant.reduce((s, x) => s + x.visitas, 0);
+      const tot3 = media3(m => de(m, fin).reduce((s, x) => s + x.leads, 0)), convMedia = totP ? visP / totP : 0;
+      blocos.push({ titulo: `Leads de ${FIN[fin]} por canal`, itens: [
+        { rotulo: `Total de ${nomeMes(mA)} até hoje`, valor: String(totA), ritmo: `ritmo ${Math.round(totA / fracMes)} · média 3 meses ${Math.round(tot3)}`, nota: `${nomeMes(mP)}: ${totP} leads, ${visP} visitas (${(convMedia * 100).toFixed(1)}%)`,
+          cor: !cedo && tot3 && totA / fracMes < tot3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
+        ...lin.slice(0, 7).map(x => ({ rotulo: x.c, valor: `${x.a.leads} leads`, ritmo: `ritmo ${Math.round(x.ritmo)} · média ${Math.round(x.m3)}`,
+          nota: `${nomeMes(mP)}: ${x.p.leads} leads → ${x.p.visitas} visitas (${(x.conv * 100).toFixed(1)}%)`, cor: !cedo && x.m3 >= 30 && x.ritmo < x.m3 * (1 - QUEDA / 100) ? 'vermelho' : '' }))] });
+      // sugestões
+      if (tot3 && totP < tot3 * (1 - QUEDA / 100)) sug.push({ chave: `mkt_total|${fin}|${mP}`, gravidade: 2, titulo: `Leads de ${FIN[fin]} em ${nomeMes(mP)}: ${totP} (${pct((totP / tot3 - 1) * 100)} contra a média de 3 meses)`, detalhe: `Média dos 3 meses anteriores: ${Math.round(tot3)}.`, dados: { valor: totP, meta: tot3, pior: 'menor' } });
+      for (const x of lin) {
+        if (!cedo && x.m3 >= 30 && x.ritmo < x.m3 * (1 - QUEDA / 100)) sug.push({ chave: `mkt_queda|${fin}|${x.c}|${mA}`, gravidade: 2, titulo: `Leads de ${FIN[fin]} do ${x.c} ${pct((x.ritmo / x.m3 - 1) * 100)} contra a média de 3 meses`,
+          detalhe: `${x.a.leads} até hoje (ritmo ${Math.round(x.ritmo)}) × média ${Math.round(x.m3)}/mês.`, dados: { valor: x.ritmo, meta: x.m3, pior: 'menor' } });
+        if (x.p.leads >= 50 && convMedia && x.conv < convMedia * 0.5) sug.push({ chave: `mkt_conv|${fin}|${x.c}|${mP}`, gravidade: 2, titulo: `${x.c} (${FIN[fin]}): ${x.p.leads} leads e só ${x.p.visitas} visitas em ${nomeMes(mP)}`,
+          detalhe: `Conversão de ${(x.conv * 100).toFixed(1)}% × ${(convMedia * 100).toFixed(1)}% na média dos canais. Vale olhar qualidade do lead, tempo de resposta e anúncio.`, dados: { valor: x.conv, meta: convMedia, pior: 'menor' } });
+      }
+    }
+    const F = INT.farol || [], f = s => F.filter(x => x.semaforo === s).reduce((a, x) => a + x.n, 0), fv = (s, fin) => (F.find(x => x.semaforo === s && x.finalidade === fin) || { n: 0 }).n;
+    const NOMES = { AJUSTAR_PRECO: 'Ajustar preço', MELHORAR_ANUNCIO: 'Melhorar anúncio', REVER_TUDO: 'Rever tudo', DESTACAR: 'Destacar', CONFERIR: 'Conferir' };
+    blocos.push({ titulo: 'Anúncios ativos — Farol do Intelligence', itens: Object.entries(NOMES).map(([k, lb]) => ({ rotulo: lb, valor: String(f(k)), nota: `venda ${fv(k, 'venda')} · locação ${fv(k, 'locacao')}`,
+      cor: ['MELHORAR_ANUNCIO', 'REVER_TUDO'].includes(k) && f(k) ? 'amarelo' : '' })) });
+    const ruins = f('MELHORAR_ANUNCIO') + f('REVER_TUDO');
+    if (ruins) sug.push({ chave: `mkt_farol|${mA}`, gravidade: 2, titulo: `${ruins} anúncios ativos para melhorar ou rever (Farol)`, detalhe: `Melhorar anúncio: ${f('MELHORAR_ANUNCIO')} · Rever tudo: ${f('REVER_TUDO')}. Lista no NSP Intelligence → Farol.`, dados: { valor: ruins, meta: 0, pior: 'maior' } });
+    blocos.push({ titulo: 'Investimento em mídia', itens: [{ rotulo: 'Meta / Google', valor: '—', nota: 'gasto ainda não conectado ao Intelligence' }] });
     return { blocos, sug };
   }
 
@@ -312,6 +354,7 @@ Responda SOMENTE com um objeto JSON, sem texto antes ou depois, neste formato:
     try {
       let out;
       if (cfg.area === 'vendas') out = vendas(cfg);
+      else if (cfg.area === 'mkt') out = mkt();
       else if (cfg.area === 'locacao') out = cache.loc || (cache.loc = await locacao());
       else if (cfg.area === 'juridico') out = cache.jur || (cache.jur = await juridico());
       else out = cache.adm || (cache.adm = await adm());
