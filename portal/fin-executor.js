@@ -13,7 +13,7 @@
   const TESTE = location.hostname === 'localhost';   // só para o teste local do executor
   if (!TESTE && !/(^|\.)imoview\.com\.br$/.test(location.hostname)) { alert('Abra o Imoview (app.imoview.com.br), entre com o seu usuário e clique de novo no favorito.'); return; }
   const FN = TESTE ? '/fn' : 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-lote';
-  const VERSAO = '2026-12-02a';
+  const VERSAO = '2026-12-02b';
 
   // espera que não dorme em aba de fundo (o navegador atrasa setTimeout em abas escondidas)
   const wk = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' })));
@@ -121,6 +121,8 @@
   }
   // cobranças EM ABERTO do locatário (OpcaoAnalitica=1) de um contrato
   const FILTRO = (c, op) => 'CodigoUnidade=0&CodigoContrato=' + c + '&SituacaoContrato=0&RepasseBloqueado=0&Periodo=0&TipoMovimento=0&Modulo=2&FormaQuitacao=0&CodigoConta=0&FormaRecebimento=0&FormaRepasse=0&PeriodoRecebidoEm=0&PeriodoRepasseEm=0&AluguelGarantido=0&StatusContrato=0&ConsiderarAtrasados=false&PadraoContrato=0&OpcaoQuitacao=0&OpcaoMovimentoContaExtra=0&SomenteTaxasRecebidas=false&CodigoContaRecebido=0&FormaGarantiaContrato=0&CodigoResponsavelContrato=0&TipoLocatario=0&TipoContaRepasse=0&TipoLocador=0&SituacaoMovimento=1&CodigoCarteiraBoleto=0&CodigoCarteiraTransferencia=0&CodigoBarras=0&OpcaoAnalitica=' + (op || 1) + '&Ordenacao=5';
+  // resposta do Imoview em texto curto (para o erro dizer o motivo: permissão, conta, valor…)
+  const respImoview = r => { if (r == null || r === '') return '(vazia)'; const s = typeof r === 'string' ? r : JSON.stringify(r); return s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 220); };
   // op 1 = locatário (TipoEnvolvido 1) · op 6 = repasses aos locadores (TipoEnvolvido 2, mesmo CodigoMovimento da cobrança)
   async function abertos(c, op) {
     let all = [];
@@ -167,10 +169,15 @@
       const rp = r[0];
       if (!(rp.Valor < 0)) return { situacao: 'pulado', mensagem: 'repasse com saldo devedor do proprietário; nada gravado' };
       if (Math.abs(-rp.Valor - valor) > 0.02) return { situacao: 'pulado', mensagem: `repasse no Imoview ${fmt(-rp.Valor)} ≠ Guess ${fmt(valor)}; nada gravado` };
-      await post('Movimento/Quitar', { DataQuitacao: dataQ, Movimentos: [{ CodigoMovimento: String(rp.CodigoMovimento), CodigoCliente: String(rp.CodigoCliente), TipoEnvolvido: '2' }],
-        Quitacoes: [{ FormaQuitacao: '7', ValorQuitacao: brv(-rp.Valor),   // o valor do Imoview (confere com o Guess até R$ 0,02 acima) CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: null, ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
+      // Transf./dep. (7): a tela do Imoview manda a conta bancária do proprietário (acertoContasFunctions.js); sem ela o Quitar não grava
+      const contaCli = rp.CodigoContaBancariaRepasse;
+      if (!(contaCli > 0)) return { situacao: 'pulado', mensagem: 'proprietário sem conta bancária de repasse no Imoview; nada gravado' };
+      const respQ = await post('Movimento/Quitar', { DataQuitacao: dataQ, Movimentos: [{ CodigoMovimento: String(rp.CodigoMovimento), CodigoCliente: String(rp.CodigoCliente), TipoEnvolvido: '2' }],
+        Quitacoes: [{ FormaQuitacao: '7', ValorQuitacao: brv(-rp.Valor),   // o valor do Imoview (confere com o Guess até R$ 0,02 acima)
+          CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: String(contaCli), ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
           ChequeNumeroContaQuitacao: null, ChequeNumeroQuitacao: null, NumeroParcelasQuitacao: null, InformacoesComplementaresQuitacao: null }], QuitacaoManualComCancelamento: false });
-      if ((await doMes()).some(x => String(x.CodigoMovimento) === String(rp.CodigoMovimento))) return { situacao: 'erro', mensagem: 'mandei quitar, mas o repasse continua em aberto' };
+      if ((await doMes()).some(x => String(x.CodigoMovimento) === String(rp.CodigoMovimento) && String(x.CodigoCliente) === String(rp.CodigoCliente)))
+        return { situacao: 'erro', mensagem: `mandei quitar, mas o repasse continua em aberto · resposta do Imoview: ${respImoview(respQ)}` };
       return { situacao: 'ok', mensagem: `repasse de ${venc}: quitado ${fmt(-rp.Valor)} em ${dataQ}` };
     },
     // Baixa de boleto pelo retorno do banco: acha a cobrança EM ABERTO do locatário com o vencimento do boleto, confere que o valor do mês
@@ -197,10 +204,10 @@
         if (!mv) throw new Error('a cobrança sumiu da lista depois de acertar os encargos');
       }
       if (Math.abs(mv.Valor - pago) > 0.02) return { situacao: 'erro', mensagem: `encargos acertados, mas o total ficou ${fmt(mv.Valor)} (pago ${fmt(pago)}); NÃO quitado` };
-      await post('Movimento/Quitar', { DataQuitacao: dataQ, Movimentos: [{ CodigoMovimento: String(mv.CodigoMovimento), CodigoCliente: String(mv.CodigoCliente), TipoEnvolvido: '1' }],
+      const respQ = await post('Movimento/Quitar', { DataQuitacao: dataQ, Movimentos: [{ CodigoMovimento: String(mv.CodigoMovimento), CodigoCliente: String(mv.CodigoCliente), TipoEnvolvido: '1' }],
         Quitacoes: [{ FormaQuitacao: '1', ValorQuitacao: brv(pago), CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: null, ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
           ChequeNumeroContaQuitacao: null, ChequeNumeroQuitacao: null, NumeroParcelasQuitacao: null, InformacoesComplementaresQuitacao: null }], QuitacaoManualComCancelamento: false });
-      if ((await doMes()).some(x => String(x.CodigoMovimento) === String(mv.CodigoMovimento))) return { situacao: 'erro', mensagem: 'mandei quitar, mas a cobrança continua em aberto' };
+      if ((await doMes()).some(x => String(x.CodigoMovimento) === String(mv.CodigoMovimento))) return { situacao: 'erro', mensagem: `mandei quitar, mas a cobrança continua em aberto · resposta do Imoview: ${respImoview(respQ)}` };
       return { situacao: 'ok', mensagem: `venc. ${venc}: quitado ${fmt(pago)} em ${dataQ}${enc ? ` (encargos do Imoview ${fmt(enc)} → ${juros ? 'juros ' + fmt(juros) : 'zerados'})` : ''}` };
     },
     // Data do próximo reajuste: Ações → "Alterar datas" → troca SÓ a data do próximo reajuste (os demais campos vão como a tela trouxe).
