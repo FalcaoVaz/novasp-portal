@@ -5,14 +5,15 @@
 // (se mudou, PULA e avisa). Nada é gravado sem conferir; a sessão é a do Imoview aberto (o executor não pede nem vê senha).
 // Tipos: reajuste_data (Ações → Alterar datas → só a data do próximo reajuste);
 //        baixa_boleto (30/11: quita a cobrança do locatário pelo retorno do banco — mesma rotina das baixas de 18 e 25/11);
-//        baixa_repasse (30/11: quita o repasse do proprietário pela planilha Pagamentos PP do Guess).
+//        baixa_repasse (30/11: quita o repasse do proprietário pela planilha Pagamentos PP do Guess);
+//        cancelar_contrato (02/12: Ações → Cancelar, para contrato só de locação que o Imoview segue cobrando).
 (function () {
   'use strict';
   if (window.NSPX) { window.NSPX.mostrar(); return; }
   const TESTE = location.hostname === 'localhost';   // só para o teste local do executor
   if (!TESTE && !/(^|\.)imoview\.com\.br$/.test(location.hostname)) { alert('Abra o Imoview (app.imoview.com.br), entre com o seu usuário e clique de novo no favorito.'); return; }
   const FN = TESTE ? '/fn' : 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-lote';
-  const VERSAO = '2026-11-30c';
+  const VERSAO = '2026-12-02a';
 
   // espera que não dorme em aba de fundo (o navegador atrasa setTimeout em abas escondidas)
   const wk = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' })));
@@ -129,8 +130,29 @@
   }
   const abertosLocatario = async c => (await abertos(c, 1)).filter(x => x.TipoEnvolvido == 1);
 
+  const temAcao = async (contrato, tipo) => {
+    const r = await fetch('/ContratoAluguel/Detalhes/' + contrato, { credentials: 'same-origin' });
+    if (/LogOn|login/i.test(r.url)) throw new Error('sessão do Imoview caiu');
+    const d = new DOMParser().parseFromString(await r.text(), 'text/html');
+    return [...d.querySelectorAll('[data-tipo]')].some(a => a.getAttribute('data-tipo') === tipo);
+  };
+
   // ── tipos de correção ─────────────────────────────────────────
   const H = {
+    // Cancelar contrato (mesma chamada do botão "Cancelar" da tela: POST ContratoAluguel/Cancelar?codigo=&motivo=). Só se o contrato
+    // ainda tem a ação "Cancelar" (está ativo). Relê o contrato e informa as cobranças do locatário em aberto antes e depois.
+    async cancelar_contrato(it) {
+      const jq = window.jQuery || window.$; if (!jq || !jq.ajax) throw new Error('jQuery da tela não encontrado');
+      if (!(await temAcao(it.contrato, 'cancelar'))) return { situacao: 'pulado', mensagem: 'contrato sem a ação "Cancelar" (não está ativo?); nada gravado' };
+      const antes = (await abertosLocatario(it.contrato)).length;
+      await new Promise((res, rej) => jq.ajax({ url: '/ContratoAluguel/Cancelar?codigo=' + encodeURIComponent(it.contrato) + '&motivo=' + encodeURIComponent(it.motivo || 'Contrato sem administração'),
+        dataType: 'text', type: 'POST', contentType: 'application/json; charset=utf-8', processData: false, cache: false,
+        success: x => (/<!DOCTYPE|<html/i.test(String(x).slice(0, 200)) ? rej(new Error('sessão do Imoview caiu')) : res(x)),
+        error: x => rej(new Error('Imoview recusou: ' + String((x && x.responseText) || (x && x.status) || '').replace(/<[^>]+>/g, ' ').slice(0, 200))) }));
+      if (await temAcao(it.contrato, 'cancelar')) return { situacao: 'erro', mensagem: 'mandei cancelar, mas o contrato continua ativo' };
+      const depois = (await abertosLocatario(it.contrato)).length;
+      return { situacao: 'ok', mensagem: `cancelado · cobranças do locatário em aberto: ${antes} antes → ${depois} depois` };
+    },
     // Baixa de repasse pela planilha "Pagamentos PP" do Guess: só se a cobrança do locatário daquele vencimento JÁ estiver quitada no Imoview;
     // acha o repasse em aberto do locador (mesmo cliente e vencimento), confere valor = Guess e quita (forma 7, conta 2, data do pagamento).
     async baixa_repasse(it) {

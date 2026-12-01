@@ -529,12 +529,14 @@
     bonificacao: { nome: 'Bonificação (desconto)', pronto: false }, taxa_adm: { nome: 'Taxa de administração', pronto: false },
     repasse_ted: { nome: 'Forma de repasse → TED', pronto: false }, linha_dup: { nome: 'Linha repetida no boleto', pronto: false },
     // 30/11: montado na tela "Retorno do banco" (não pelo botão Novo lote)
+    cancelar_contrato: { nome: 'Cancelar contrato (sem administração)', pronto: true, viaLista: true, desc: 'Ações → Cancelar do Imoview, com motivo. Para contrato que foi só locação (a imobiliária não administra). O executor confere que o contrato está ativo, cancela, relê e conta as cobranças em aberto antes e depois.' },
     baixa_repasse: { nome: 'Baixa de repasses', pronto: true, viaRetorno: true, desc: 'Quita o repasse do proprietário no Imoview (data do pagamento do Guess), só depois do boleto do locatário baixado e com o valor igual ao do Guess.' },
     baixa_boleto: { nome: 'Baixa de boletos (retorno do banco)', pronto: true, viaRetorno: true, desc: 'Quita a cobrança do locatário no Imoview com o valor e a data do crédito do retorno do banco. Encargos do Imoview zerados (pago em dia) ou = juros cobrados pelo banco. O repasse não é mexido.' },
   };
   // antes → depois de cada item, em texto (tela do lote e planilha)
   const AD = {
     reajuste_data: i => [br(i.antes.data_proximo_reajuste), br(i.depois.data_proximo_reajuste)],
+    cancelar_contrato: i => ['Ativo', 'Cancelado — ' + (i.motivo || '')],
     baixa_repasse: i => [`Repasse venc. ${br(i.antes.vencimento)} · ${R$(i.antes.valor)} em aberto`, `Pago ao proprietário ${R$(i.depois.valor_pago)} em ${br(i.depois.data)}`],
     baixa_boleto: i => [`Venc. ${br(i.antes.vencimento)} · ${R$(i.antes.base)} em aberto`, `Pago ${R$(i.depois.valor_pago)} em ${br(i.depois.data)}${+i.depois.juros > 0 ? ` (juros ${R$(i.depois.juros)})` : ''}`],
   };
@@ -569,7 +571,7 @@
   function renderLotes() {
     const el = document.getElementById('fin-lotes-root'); if (!el) return;
     el.innerHTML = cab('Correção em lote', 'Monte o lote, confira o antes → depois, aprove e execute no Imoview. Só Rodrigo e Nogueira.') +
-      `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(TIPOS_LOTE).map(([k, t]) => t.viaRetorno ? `<button class="btn btn-o bsm" onclick="goTo('fin-retorno')">${esc(t.nome)} → Retorno do banco</button>` : t.pronto
+      `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(TIPOS_LOTE).map(([k, t]) => t.viaLista ? `<button class="btn btn-p bsm" onclick="Financeiro.loteCancelarNovo()">＋ Novo lote: ${esc(t.nome)}</button>` : t.viaRetorno ? `<button class="btn btn-o bsm" onclick="goTo('fin-retorno')">${esc(t.nome)} → Retorno do banco</button>` : t.pronto
           ? `<button class="btn btn-p bsm" onclick="Financeiro.loteNovo('${k}')">＋ Novo lote: ${esc(t.nome)}</button>`
           : `<button class="btn btn-o bsm" disabled title="Ainda não programado — entra depois de testado">${esc(t.nome)} (em breve)</button>`).join('')}
         <button class="btn btn-p bsm" onclick="Financeiro.loteRepGuess(this)" title="Repasses que o Guess já pagou (backup) e continuam em aberto no Imoview — risco de pagar 2 vezes por TED">＋ Repasses já pagos no Guess</button>
@@ -643,6 +645,35 @@
       toast(`Lote ${id} montado como rascunho. Confira e aprove.`, 'ok'); await lotes(); loteAbrir(id);
     } catch (e) { toast('Erro: ' + e.message, 'err'); }
     finally { if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = '＋ Repasses já pagos no Guess'; } }
+  }
+
+  // ── lote de CANCELAR CONTRATO (02/12/2026): contratos só de locação que o Imoview segue cobrando ──
+  function loteCancelarNovo() {
+    const el = document.getElementById('fin-lotes-root'); if (!el) return;
+    el.innerHTML = cab('Novo lote: Cancelar contrato (sem administração)', esc(TIPOS_LOTE.cancelar_contrato.desc)) +
+      `<div class="card" style="padding:12px 14px;display:grid;gap:8px">
+        <label style="font-size:13px">Motivo (vai no campo “motivo” do Imoview) <input class="fc" id="fin-canc-motivo" value="Contrato sem administração (só locação) — cobrança encerrada pela imobiliária"></label>
+        <label style="font-size:13px">Contratos (código do Imoview ou “G ” + nº do Guess), um por linha ou separados por vírgula
+          <textarea class="fc" id="fin-canc-lista" rows="6" style="font-family:monospace;font-size:12px"></textarea></label>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-o" onclick="Financeiro.lotes()">Voltar</button><button class="btn btn-p" onclick="Financeiro.loteCancelarSalvar()">Conferir e salvar rascunho</button></div>
+        <div style="font-size:12px;color:#64748b">Cancelar não tem volta pelo portal. Depois de aprovar, rode “Gravar só o 1º (teste)” e confira no Imoview o que aconteceu com as cobranças daquele contrato antes de gravar os outros.</div></div>`;
+  }
+  async function loteCancelarSalvar() {
+    const C = await contratosFull(), porGuess = new Map(); C.forEach(c => { const g = String(c.codigo_auxiliar || '').replace(/\D/g, ''); if (g) porGuess.set(g, porGuess.has(g) ? null : c); });
+    const toks = (document.getElementById('fin-canc-lista').value || '').split(/[\n,;]+/).map(s => s.trim()).filter(Boolean), ok = [], ruins = [];
+    toks.forEach(x => { const m = x.match(/^(g\s*)?(\d+)$/i); if (!m) { ruins.push(x); return; } const c = m[1] ? porGuess.get(m[2]) : C.get(+m[2]);
+      if (!c) { ruins.push(x + (m[1] && porGuess.get(m[2]) === null ? ' (Guess em 2 contratos)' : ' (não está ativo no Imoview)')); return; } if (!ok.some(o => o.codigo === c.codigo)) ok.push(c); });
+    if (!ok.length) { toast('Nenhum contrato ativo na lista' + (ruins.length ? ': ' + ruins.slice(0, 4).join(' | ') : ''), 'err'); return; }
+    const motivo = document.getElementById('fin-canc-motivo').value.trim() || 'Contrato sem administração';
+    if (!confirm(`Montar o lote para CANCELAR ${ok.length} contrato(s) no Imoview?` + (ruins.length ? `\n${ruins.length} linha(s) ficaram de fora: ${ruins.slice(0, 5).join(' | ')}` : '') + '\nFica como rascunho para você conferir e aprovar.')) return;
+    try {
+      const r = await db._fetch(SBU + '/rest/v1/fin_lotes?select=id', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ tipo: 'cancelar_contrato', titulo: `Cancelar ${ok.length} contrato(s) sem administração — ${new Date().toLocaleDateString('pt-BR')}`, criado_por: quem() }) });
+      const b = await r.json().catch(() => null); if (!r.ok) throw new Error((b && b.message) || r.status);
+      const id = b[0].id;
+      const r2 = await db._fetch(SBU + '/rest/v1/fin_lote_itens', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(ok.map(c => ({ lote_id: id, contrato: c.codigo, antes: { situacao: 'Ativo' }, depois: { acao: 'cancelar', chave: 'cancelar' }, motivo }))) });
+      if (!r2.ok) { await db._fetch(SBU + '/rest/v1/fin_lotes?id=eq.' + id, { method: 'DELETE' }); throw new Error('itens não gravados (' + r2.status + ')'); }
+      toast(`Lote ${id} salvo como rascunho.`, 'ok'); await lotes(); loteAbrir(id);
+    } catch (e) { toast('Erro: ' + e.message, 'err'); }
   }
 
   // ── novo lote ──
@@ -1156,6 +1187,6 @@
     if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-retorno') { if (_retAb) retAbrir(_retAb.r.id); else retorno(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
   }
   window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, filtrarRemessa, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir,
-    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv, loteRepGuess,
+    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv, loteRepGuess, loteCancelarNovo, loteCancelarSalvar,
     retorno, retSubir, retAbrir, retFiltro, retMarcar, retLote, retExcluir, retCsv };
 })();
