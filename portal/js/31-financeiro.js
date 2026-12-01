@@ -574,6 +574,7 @@
       `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(TIPOS_LOTE).map(([k, t]) => t.viaLista ? `<button class="btn btn-p bsm" onclick="Financeiro.loteCancelarNovo()">＋ Novo lote: ${esc(t.nome)}</button>` : t.viaRetorno ? `<button class="btn btn-o bsm" onclick="goTo('fin-retorno')">${esc(t.nome)} → Retorno do banco</button>` : t.pronto
           ? `<button class="btn btn-p bsm" onclick="Financeiro.loteNovo('${k}')">＋ Novo lote: ${esc(t.nome)}</button>`
           : `<button class="btn btn-o bsm" disabled title="Ainda não programado — entra depois de testado">${esc(t.nome)} (em breve)</button>`).join('')}
+        <button class="btn btn-p bsm" onclick="Financeiro.loteBolGuess(this)" title="Boletos que o Guess já recebeu (backup) e continuam em aberto no Imoview — fazer ANTES dos repasses">＋ Boletos já pagos no Guess</button>
         <button class="btn btn-p bsm" onclick="Financeiro.loteRepGuess(this)" title="Repasses que o Guess já pagou (backup) e continuam em aberto no Imoview — risco de pagar 2 vezes por TED">＋ Repasses já pagos no Guess</button>
         <button class="btn btn-o bsm" onclick="Financeiro.loteComo()">Como executar no Imoview</button></div>
       <div class="tw tbl"><table><thead><tr><th>Lote</th><th>Tipo</th><th>Situação</th><th>Criado</th><th>Aprovado</th><th>Resultado</th></tr></thead><tbody>
@@ -607,6 +608,53 @@
   // Pendência "guess_repasse_aberto": o proprietário já recebeu pelo Guess, mas o repasse segue aberto no Imoview → risco de TED em dobro.
   // Entra no lote só o repasse (por proprietário e mês) cujo valor no Imoview = soma paga pelo Guess àquele proprietário naquele mês,
   // com o locatário já quitado no Imoview. Executa com o mesmo tipo baixa_repasse (data = pagamento no Guess).
+  // ── boletos já pagos pelo Guess (backup) e em aberto no Imoview (01/12/2026) ──
+  // Pendência "guess_pago_aberto". Entra no lote o mês com UMA cobrança aberta no Imoview e UM boleto pago no Guess, quando o valor do
+  // mês no Imoview (sem multa/juros) = pago no Guess, ou quando a diferença é EXATAMENTE o acréscimo (multa/juros) do boleto no Guess
+  // — essa diferença entra como juros. Diferença por item que falta no Imoview (condomínio, água…) fica para a baixa à mão. Executa com baixa_boleto:
+  // quita a cobrança do locatário com o valor e a data de pagamento do Guess (forma Boleto, conta 2). Fazer ANTES do lote de repasses.
+  async function loteBolGuess(btn) {
+    if (!podeCorrigirFinanceiroEmLote()) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Montando…'; }
+    try {
+      await carregar(true);
+      const corte = (_gCarga || {}).dados_ate; if (!corte) throw new Error('base do Guess não carregada');
+      const al = _alertas.filter(a => a.tipo === 'guess_pago_aberto' && situ(a) !== 'ignorado' && a.guess);
+      if (!al.length) { toast('Nenhuma pendência de boleto pago no Guess e aberto no Imoview.', 'ok'); return; }
+      const gDe = new Map(al.map(a => [a.contrato, a.guess])), gs = [...new Set(al.map(a => a.guess))], cts = [...gDe.keys()], GB = new Map(), M = [];
+      for (let i = 0; i < gs.length; i += 150) (await todos('guess_fin_boletos', `?select=contrato,competencia,pagamento,total_pago,acrescimo,status&status=eq.P&pagamento=lte.${corte}&contrato=in.(${gs.slice(i, i + 150).join(',')})`))
+        .forEach(b => { const k = b.contrato + '|' + b.competencia; if (!GB.has(k)) GB.set(k, []); GB.get(k).push(b); });
+      for (let i = 0; i < cts.length; i += 150) M.push(...await todos('fin_movimentos', `?select=codigo,contrato,vencimento,pagamento,quitacoes,detalhes&contrato=in.(${cts.slice(i, i + 150).join(',')})${LOC}&vencimento=lte.${corte}`));
+      const abertas = new Map(); M.filter(m => !pagoEm(m)).forEach(m => { const k = m.contrato + '|' + m.vencimento.slice(0, 7); if (!abertas.has(k)) abertas.set(k, []); abertas.get(k).push(m); });
+      const itens = [], fora = { duas: 0, valor: 0 }, soma_ = { igual: 0, juros: 0 };
+      for (const [k, ms] of abertas) {
+        const [ct, comp] = k.split('|'), g = gDe.get(+ct), bs = GB.get(g + '|' + comp) || [];
+        if (!bs.length) continue;
+        if (ms.length !== 1 || bs.length !== 1) { fora.duas++; continue; }
+        const m = ms[0], b = bs[0], base = baseMov(m), pago = +Number(b.total_pago || 0).toFixed(2);
+        if (!(base > 0) || !(pago > 0)) { fora.valor++; continue; }
+        let juros = 0;
+        if (Math.abs(base - pago) <= 0.02) soma_.igual++;
+        else if (pago > base && Number(b.acrescimo) > 0 && Math.abs((pago - base) - Number(b.acrescimo)) <= 0.05) { juros = +(pago - base).toFixed(2); soma_.juros++; }
+        else { fora.valor++; continue; }
+        itens.push({ contrato: m.contrato, antes: { movimento: m.codigo, vencimento: m.vencimento, base },
+          depois: { chave: `G${g}|${comp}`, valor_pago: pago, data: b.pagamento, juros }, motivo: `Pago no Guess em ${br(b.pagamento)} (backup até ${br(corte)})` });
+      }
+      if (!itens.length) { toast(`Nenhum boleto bate com o Imoview (${fora.valor} com valor diferente, ${fora.duas} com 2+ cobranças/boletos no mês).`, 'err'); return; }
+      if (!confirm(`${itens.length} boletos já pagos no Guess batem com o Imoview (${R$(soma(itens, i => i.depois.valor_pago))}): ${soma_.igual} com valor igual e ${soma_.juros} pagos com multa/juros.\nFicam fora, para baixar à mão: ${fora.valor} com valor do mês diferente e ${fora.duas} com 2+ cobranças ou boletos no mesmo mês.\n\nMontar o lote como rascunho?`)) return;
+      const resp = await db._fetch(SBU + '/rest/v1/fin_lotes?select=id', { method: 'POST', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ tipo: 'baixa_boleto', titulo: `Boletos já pagos no Guess (backup até ${br(corte)}) — ${itens.length} boletos`, criado_por: quem() }) });
+      const b = await resp.json().catch(() => null); if (!resp.ok) throw new Error((b && b.message) || resp.status);
+      const id = b[0].id;
+      for (let i = 0; i < itens.length; i += 300) {
+        const r2 = await db._fetch(SBU + '/rest/v1/fin_lote_itens', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(itens.slice(i, i + 300).map(x => ({ lote_id: id, ...x }))) });
+        if (!r2.ok) { await db._fetch(SBU + '/rest/v1/fin_lotes?id=eq.' + id, { method: 'DELETE' }); throw new Error('itens não gravados (' + r2.status + ')'); }
+      }
+      toast(`Lote ${id} montado como rascunho. Confira e aprove.`, 'ok'); await lotes(); loteAbrir(id);
+    } catch (e) { toast('Erro: ' + e.message, 'err'); }
+    finally { if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = '＋ Boletos já pagos no Guess'; } }
+  }
+
   async function loteRepGuess(btn) {
     if (!podeCorrigirFinanceiroEmLote()) return;
     if (btn) { btn.disabled = true; btn.textContent = 'Montando…'; }
@@ -1264,6 +1312,6 @@
     if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-pendguess') pendGuess(); else if (id === 'p-fin-retorno') { if (_retAb) retAbrir(_retAb.r.id); else retorno(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
   }
   window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, filtrarRemessa, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir,
-    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv, loteRepGuess, loteCancelarNovo, loteCancelarSalvar,
+    lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv, loteRepGuess, loteBolGuess, loteCancelarNovo, loteCancelarSalvar,
     retorno, retSubir, retAbrir, retFiltro, retMarcar, retLote, retExcluir, retCsv, pendGuess, pgFiltro, pgBusca, pgMarcar, pgCsv };
 })();
