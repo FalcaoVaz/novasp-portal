@@ -107,7 +107,7 @@ function renderHome(){
   const ehCor = (typeof ehCorretor === 'function') && ehCorretor();
   const cards=[
     {id:'jur',tone:'blue',   ic:'scale',    ti:'Sistema Jurídico', ds:'Processos, prazos, petições IA, documentos extrajudiciais, financeiro e chamados.', ac:CUR.acesso_juridico && !ehRepPuro, mod:'juridico', fn:'abrirJuridico()'},
-    {id:'int',tone:'emerald',ic:'building', ti:'Sistema Interno',  ds:'Manutenção predial, requisições internas e entrega de chaves.',                        ac:(!ehRepPuro && (CUR.acesso_interno || ((typeof podeAcessarVendas==='function') && podeAcessarVendas()))),  mod:'interno'},
+    {id:'int',tone:'emerald',ic:'building', ti:'Administração',   ds:'Manutenção predial, requisições internas e entrega de chaves.',                        ac:(!ehRepPuro && (CUR.acesso_interno || ((typeof podeAcessarVendas==='function') && podeAcessarVendas()))),  mod:'interno'},
     {id:'cal',tone:'purple', ic:'calendar', ti:'Calendar & Tarefas',ds:'Tarefas, agenda da equipe, horários livres e pauta das reuniões.',                  ac:!ehRepPuro && ((typeof podeAcessarCalendar==='function') ? podeAcessarCalendar() : CUR.acesso_calendar), mod:'calendar'},
     {id:'ges',tone:'amber',  ic:'users',    ti: soFeedback?'Avaliação & Feedback':'Gestão & Feedback', ds: soFeedback?'Avalie seu líder no trimestre.':'Liderados, avaliações trimestrais, metas e cálculo de bônus.', ac:podeGestao && !ehRepPuro, mod:'gestao'},
     {id:'reg',tone:'slate',  ic:'book',     ti:'Regras e Processos', ds:'Diretrizes padronizadas de Vendas, Locação, Financeiro e RH.',                      ac:!ehRepPuro,                 mod:'regras'},

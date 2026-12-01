@@ -872,7 +872,7 @@ async function carregarCorretoresDoBanco(force){
 const TITLES={
   inadimplentes:'Inadimplentes',
   'fin-painel':'Financeiro', 'fin-conferencia':'Conferência do financeiro', 'fin-ficha':'Ficha do contrato', 'fin-relatorios':'Relatórios do financeiro', 'fin-retorno':'Retorno do banco', 'fin-lotes':'Correção em lote',
-  home:'Portal',juridico:'Sistema Jurídico','interno-home':'Sistema Interno',
+  home:'Portal',juridico:'Sistema Jurídico','interno-home':'Administração',
   manutencao:'Manutenção Predial',requisicoes:'Requisições Internas',
   'req-ti':'Chamados T.I. (Fabio)','req-manut':'Manutenção Interna (Marcelo)',
   entrega:'Entrega de Chaves',
