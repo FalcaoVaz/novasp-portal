@@ -13,7 +13,7 @@
   const TESTE = location.hostname === 'localhost';   // só para o teste local do executor
   if (!TESTE && !/(^|\.)imoview\.com\.br$/.test(location.hostname)) { alert('Abra o Imoview (app.imoview.com.br), entre com o seu usuário e clique de novo no favorito.'); return; }
   const FN = TESTE ? '/fn' : 'https://falcaovaz.netlify.app/.netlify/functions/financeiro-lote';
-  const VERSAO = '2026-12-02b';
+  const VERSAO = '2026-12-02c';
 
   // espera que não dorme em aba de fundo (o navegador atrasa setTimeout em abas escondidas)
   const wk = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' })));
@@ -44,8 +44,12 @@
   // o que o item vai gravar, em português (aparece antes e depois de cada gravação, para quem roda conferir no Imoview)
   function titulo(tipo, it) {
     const a = it.antes || {}, d = it.depois || {};
-    if (tipo === 'baixa_repasse') return `repasse ao proprietário cód. ${esc(a.cliente)} · boleto venc. ${br(a.vencimento)} · ${fmt(+d.valor_pago)} · pago no Guess em ${br(d.data)}`;
-    if (tipo === 'baixa_boleto') return `boleto do inquilino venc. ${br(a.vencimento)} · pago ${fmt(+d.valor_pago)} em ${br(d.data)}${+d.juros ? ' (juros ' + fmt(+d.juros) + ')' : ''}`;
+    // de onde veio no Guess (contrato e, no boleto, o nº do título) e qual movimento do Imoview — para conferir nas duas telas
+    const g = d.guess || (String(d.chave || '').match(/^G(\d+)/) || [])[1];
+    const orig = [g ? `Guess contr. ${esc(g)}` : '', d.documento ? `título ${esc(d.documento)}` : '', a.movimento ? `Imoview mov. ${esc(a.movimento)}` : ''].filter(Boolean).join(' · ');
+    const fim = orig ? `<br><span style="padding-left:18px;color:#64748b">${orig}</span>` : '';
+    if (tipo === 'baixa_repasse') return `repasse ao proprietário cód. ${esc(a.cliente)} · boleto venc. ${br(a.vencimento)} · ${fmt(+d.valor_pago)} · pago no Guess em ${br(d.data)}${fim}`;
+    if (tipo === 'baixa_boleto') return `boleto do inquilino venc. ${br(a.vencimento)} · pago ${fmt(+d.valor_pago)} em ${br(d.data)}${+d.juros ? ' (juros ' + fmt(+d.juros) + ')' : ''}${fim}`;
     if (tipo === 'reajuste_data') return `próximo reajuste ${br(a.data_proximo_reajuste)} → ${br(d.data_proximo_reajuste)}`;
     if (tipo === 'cancelar_contrato') return 'cancelar o contrato (só locação)';
     return '';
