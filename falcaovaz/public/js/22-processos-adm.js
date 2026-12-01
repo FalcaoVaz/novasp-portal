@@ -9,7 +9,7 @@ const PADM_STATUS = { aberto: ['badge-red', 'Aberto'], respondido: ['badge-blue'
 const PADM_RESULT = { '': '—', resolvido: 'Resolvido', nao_resolvido: 'Não resolvido', acordo: 'Acordo', arquivado: 'Arquivado', multa: 'Multa / penalidade', improcedente: 'Improcedente', outro: 'Outro' };
 const PADM_PAPEL = { '': '—', inquilino: 'Inquilino', proprietario: 'Proprietário', comprador: 'Comprador', vendedor: 'Vendedor', candidato: 'Candidato a locação/compra', terceiro: 'Terceiro' };
 const PADM_AREA = { '': '—', locacao: 'Locação', vendas: 'Vendas', administracao: 'Administração', outra: 'Outra' };
-let _padm = [], _padmEdit = null, _padmUsuarios = [];
+let _padm = [], _padmEdit = null, _padmUsuarios = [], _padmAnexos = [];
 const padmEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const padmBr = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : '—'; };
 const padmDias = s => s ? Math.ceil((new Date(s + 'T12:00:00') - new Date(new Date().toDateString() + ' 12:00')) / 864e5) : null;
@@ -69,7 +69,16 @@ function _padmModal() {
   d.className = 'modal-overlay'; d.id = 'modal-padm';
   d.innerHTML = `<div class="modal" style="width:760px;max-height:92vh;overflow:auto"><div class="modal-header"><div class="modal-title" id="padm-titulo">+ Processo administrativo</div>
       <button class="modal-close" onclick="closeModal('modal-padm')">×</button></div>
-    <div class="modal-body"><div class="grid-2">
+    <div class="modal-body">
+      <div style="border:1.5px dashed var(--gray-200);border-radius:10px;padding:12px 14px;margin-bottom:14px;background:var(--gray-50)">
+        <div class="font-semibold" style="margin-bottom:6px">📎 Subir a reclamação e preencher automático</div>
+        <div class="text-xs text-gray" style="margin-bottom:8px">PDF da notificação do Procon/CRECI, print ou foto da reclamação do Reclame Aqui. Se preferir, cole o texto (ou o link) abaixo. A IA lê e preenche o formulário; confira antes de salvar.</div>
+        <div class="flex gap-2" style="flex-wrap:wrap;align-items:center"><input type="file" id="padm-arquivo" accept="application/pdf,image/*">
+          <button class="btn btn-primary" id="padm-ler-btn" onclick="lerReclamacaoAdm()">✨ Ler com IA</button></div>
+        <textarea id="padm-texto" rows="2" placeholder="(opcional) cole aqui o texto ou o link da reclamação" style="width:100%;margin-top:8px"></textarea>
+        <div id="padm-ler-status" class="text-xs" style="margin-top:6px"></div>
+        <div id="padm-anexos" class="text-xs" style="margin-top:6px"></div></div>
+      <div class="grid-2">
       ${campo('Órgão *', `<select id="padm-orgao">${padmOpts(Object.fromEntries(Object.entries(PADM_ORGAOS).map(([k, v]) => [k, v[0]])))}</select>`)}
       ${campo('Qual (se outro) / detalhe', '<input id="padm-orgao-nome" placeholder="ex.: Procon-SP, Prefeitura, Defensoria">')}
       ${campo('Nº / protocolo', '<input id="padm-numero">')}
@@ -119,6 +128,9 @@ function _padmPreencher(p) {
   const fmt = v => v == null || v === '' ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
   document.getElementById('padm-vpedido').value = fmt(p.valor_pedido); document.getElementById('padm-vacordo').value = fmt(p.valor_acordo);
   document.getElementById('padm-excluir').style.visibility = _padmEdit ? 'visible' : 'hidden';
+  _padmAnexos = Array.isArray(p.anexos) ? p.anexos.slice() : []; _padmListarAnexos();
+  ['padm-arquivo', 'padm-texto'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  document.getElementById('padm-ler-status').textContent = '';
   if (!_padmEdit) document.getElementById('padm-andamentos-box').innerHTML = '<div class="text-xs text-gray">Os andamentos ficam disponíveis depois de salvar.</div>';
   openModal('modal-padm');
 }
@@ -128,6 +140,7 @@ async function salvarProcessoAdm() {
   const payload = {}; Object.entries(_padmIds).forEach(([k, id]) => { payload[k] = g(id); });
   ['data_abertura', 'data_ciencia', 'prazo_resposta', 'responsavel_id'].forEach(k => { if (!payload[k]) payload[k] = null; });
   payload.valor_pedido = _padmNum(g('padm-vpedido')); payload.valor_acordo = _padmNum(g('padm-vacordo')); payload.atualizado_em = new Date().toISOString();
+  payload.anexos = _padmAnexos;
   if (!payload.reclamante || !payload.assunto) { showToast('⚠️ Preencha reclamante e assunto.'); return; }
   if (payload.orgao === 'outro' && !payload.orgao_nome) { showToast('⚠️ Diga qual é o órgão.'); return; }
   let id = _padmEdit;
@@ -163,4 +176,58 @@ async function excluirProcessoAdm() {
   if (pz) await db.delete('prazos', pz.id);
   if (await db.delete('processos_adm', id)) { showToast('🗑️ Excluído.'); closeModal('modal-padm'); _padmEdit = null; carregarProcessosAdm(); }
   else showToast('⚠️ Erro ao excluir.');
+}
+
+// ── arquivo da reclamação + leitura com IA (02/12/2026) ──
+// sobe no bucket privado 'processos-adm' e chama a função de fundo padm-extrair-background, que devolve os campos em ia_jobs
+function _padmListarAnexos() {
+  const el = document.getElementById('padm-anexos'); if (!el) return;
+  el.innerHTML = _padmAnexos.length ? 'Arquivos: ' + _padmAnexos.map((a, i) => `<a href="#" onclick="abrirAnexoAdm(${i});return false">📄 ${padmEsc(a.nome)}</a>`).join(' · ') : '';
+}
+async function abrirAnexoAdm(i) {
+  const a = _padmAnexos[i]; if (!a) return;
+  const r = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/processos-adm/${a.caminho}`, { method: 'POST',
+    headers: { apikey: SUPABASE_KEY, Authorization: DB_HEADERS.Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: 300 }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.signedURL) { showToast('⚠️ Não consegui abrir o arquivo.'); return; }
+  window.open(`${SUPABASE_URL}/storage/v1${j.signedURL}`, '_blank');
+}
+async function lerReclamacaoAdm() {
+  const st = document.getElementById('padm-ler-status'), btn = document.getElementById('padm-ler-btn');
+  const f = document.getElementById('padm-arquivo').files[0], texto = (document.getElementById('padm-texto').value || '').trim();
+  if (!f && !texto) { st.textContent = 'Escolha o arquivo ou cole o texto/link.'; return; }
+  if (f && f.size > 20 * 1048576) { st.textContent = 'Arquivo maior que 20 MB.'; return; }
+  btn.disabled = true; st.style.color = ''; let caminho = '', mime = '';
+  try {
+    if (f) {
+      st.textContent = 'Enviando o arquivo…';
+      mime = f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg');
+      const seguro = f.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.\-]+/g, '-').slice(-80);
+      caminho = `${new Date().toISOString().slice(0, 7)}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${seguro}`;
+      const up = await fetch(`${SUPABASE_URL}/storage/v1/object/processos-adm/${caminho}`, { method: 'POST',
+        headers: { apikey: SUPABASE_KEY, Authorization: DB_HEADERS.Authorization, 'Content-Type': mime, 'x-upsert': 'false' }, body: f });
+      if (!up.ok) throw new Error('não consegui guardar o arquivo (' + up.status + '). Falta rodar o SQL 2026-12-02b?');
+      _padmAnexos.push({ nome: f.name, caminho, tipo: mime, em: new Date().toISOString() }); _padmListarAnexos();
+    }
+    st.textContent = '✨ Lendo a reclamação com IA… (até 1 minuto)';
+    const job = 'job-padm-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    await fetch('/.netlify/functions/padm-extrair-background', { method: 'POST', headers: { Authorization: DB_HEADERS.Authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: job, caminho, mime, texto }) });
+    let res = null;
+    for (let i = 0; i < 120 && !res; i++) {
+      await new Promise(r => setTimeout(r, 1500));
+      let js = await db.get('ia_jobs', `?job_id=eq.${job}&select=status,resultado,erro&limit=1`);
+      if ((!js || !js.length) && db.lastError) { const r = await fetch(`/.netlify/functions/ia-job-status?job_id=${encodeURIComponent(job)}`); if (r.ok) js = await r.json(); }
+      if (js && js[0] && js[0].status !== 'gerando') res = js[0];
+    }
+    if (!res) throw new Error('a leitura demorou demais; tente de novo');
+    if (res.status === 'erro') throw new Error(res.erro || 'erro na leitura');
+    const d = JSON.parse(res.resultado || '{}');
+    const set = (id, v) => { const el = document.getElementById(id); if (el && v != null && String(v).trim() !== '') el.value = v; };
+    Object.entries(_padmIds).forEach(([k, id]) => { if (k !== 'responsavel_id' && k !== 'status' && k !== 'resultado') set(id, d[k]); });
+    if (d.valor_pedido) set('padm-vpedido', Number(d.valor_pedido).toLocaleString('pt-BR', { minimumFractionDigits: 2 }));
+    st.style.color = 'var(--green)';
+    st.textContent = '✅ Formulário preenchido. Confira os campos antes de salvar.' + (d.observacao ? ' ⚠️ ' + d.observacao : '');
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = '⚠️ ' + e.message; }
+  finally { btn.disabled = false; }
 }
