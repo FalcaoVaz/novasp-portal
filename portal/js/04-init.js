@@ -214,6 +214,7 @@ function goTo(pg){
   if(pg==='fin-ficha' && window.Financeiro) Financeiro.fichaPagina();
   if(pg==='fin-relatorios' && window.Financeiro) Financeiro.relatorios();
   if(pg==='fin-retorno' && window.Financeiro) Financeiro.retorno();
+  if(pg==='fin-pendguess' && window.Financeiro) Financeiro.pendGuess();   // 01/12/2026
   if(pg==='fin-lotes' && window.Financeiro) Financeiro.lotes();
   if(pg==='entrega' && window.EntregaChaves) EntregaChaves.abrir();   // entrega de chaves no banco (23/11/2026)
   if(pg==='requisicoes'){ _reqModoFixo=null; loadReq(); }

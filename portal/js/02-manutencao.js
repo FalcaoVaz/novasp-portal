@@ -507,6 +507,7 @@ const MENUS={
     {ic:'clipboard', lb:'Conferência',          pg:'fin-conferencia'},
     {ic:'clipboardList', lb:'Ficha do contrato',    pg:'fin-ficha'},
     {ic:'book',      lb:'Relatórios',           pg:'fin-relatorios'},
+    {ic:'clipboardList', lb:'Pendências Guess × Imoview', pg:'fin-pendguess'},   // 01/12: conferência de cada backup do Guess
     {ic:'archive',   lb:'Retorno do banco',     pg:'fin-retorno'},   // 30/11: sobe os PDFs do Guess → conferência → baixa em lote
     {ic:'edit',      lb:'Correção em lote',     pg:'fin-lotes', se:'lote'},   // fase 3 (29/11): só admin e Nogueira
     {ic:'target',    lb:'Cobrança (inadimplentes)', pg:'inadimplentes', se:'cobranca'}   // fase 2 (29/11): mesma tela do módulo Cobrança
@@ -873,7 +874,7 @@ async function carregarCorretoresDoBanco(force){
 }
 const TITLES={
   inadimplentes:'Inadimplentes',
-  'fin-painel':'Financeiro', 'fin-conferencia':'Conferência do financeiro', 'fin-ficha':'Ficha do contrato', 'fin-relatorios':'Relatórios do financeiro', 'fin-retorno':'Retorno do banco', 'fin-lotes':'Correção em lote',
+  'fin-painel':'Financeiro', 'fin-conferencia':'Conferência do financeiro', 'fin-ficha':'Ficha do contrato', 'fin-relatorios':'Relatórios do financeiro', 'fin-retorno':'Retorno do banco', 'fin-pendguess':'Pendências Guess × Imoview', 'fin-lotes':'Correção em lote',
   home:'Portal',juridico:'Sistema Jurídico','interno-home':'Administração',
   manutencao:'Manutenção Predial',requisicoes:'Requisições Internas',
   'req-ti':'Chamados T.I. (Fabio)','req-manut':'Manutenção Interna (Marcelo)',

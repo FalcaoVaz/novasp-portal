@@ -1181,12 +1181,89 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `retorno-${r.tipo}-${r.data || r.id}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
+  // ── PENDÊNCIAS GUESS × IMOVIEW (01/12/2026) ─────────────────────
+  // Lista da conferência da sessão da migração (a cada backup do Guess), carregada por trabalho/fase4/carregar_pendencias.py em
+  // fin_pendencias_guess. O financeiro marca "Resolvido" ou "Não precisa" (quem e quando ficam gravados); a carga seguinte mantém
+  // o que foi marcado e resolve sozinha o que saiu da conferência.
+  const PG_TIPOS = { evento_nao_achado: ['Evento do Guess não achado no Imoview', 'Lançar no Imoview ou marcar “não precisa”'],
+    contrato_sem_imoview: ['Contrato do Guess sem contrato no Imoview', 'Criar o contrato no Imoview ou pôr o nº do Guess no “código auxiliar” do contrato que já existe'],
+    evento_sem_contrato: ['Evento sem contrato', 'Identificar o contrato e lançar, ou marcar “não precisa”'],
+    repasse_sem_conta: ['Repasse sem conta bancária', 'Cadastrar a conta do locador no Imoview (depois o repasse passa para TED)'] };
+  const PG_SIT = { pendente: ['Pendente', '#b45309', '#fef3c7'], resolvido: ['Resolvido', '#047857', '#d1fae5'], nao_precisa: ['Não precisa', '#475569', '#f1f5f9'] };
+  let _pg = [], _pgCarga = null; const _pgF = { tipo: '', situ: 'pendente', busca: '' };
+  async function pendGuess() {
+    const el = document.getElementById('fin-pendguess-root'); if (!el) return;
+    el.innerHTML = '<div style="padding:20px;color:#94a3b8">Carregando…</div>';
+    try { await carregar(); [_pg, _pgCarga] = await Promise.all([todos('fin_pendencias_guess', '?select=*&order=tipo,vencimento.desc.nullslast,id'), db.get('fin_pendencias_guess_carga', '?select=*&id=eq.1').then(x => x[0] || null)]); }
+    catch (e) { el.innerHTML = `<div class="card"><div class="cb" style="color:#b91c1c">${/fin_pendencias/.test(e.message) ? 'Falta rodar o SQL sql/2026-12-01-financeiro-pendencias-guess.sql.' : 'Erro: ' + esc(e.message)}</div></div>`; return; }
+    renderPendGuess();
+  }
+  function pgDetalhe(p) {
+    const d = p.dados || {};
+    if (p.tipo === 'evento_nao_achado' || p.tipo === 'evento_sem_contrato')
+      return `${esc(d.nome_evento || '')}${d.evento ? ` <small style="color:#64748b">(evento ${esc(d.evento)})</small>` : ''} · ${esc(d.lado || '')}${d.boleto_guess ? ` · boleto ${esc(d.boleto_guess)}` : ''}${d.documento ? ` · doc ${esc(d.documento)}` : ''}${d.obs ? `<br><small>${esc(d.obs)}</small>` : ''}
+        <br><small style="color:#64748b">lançado no Guess em ${br(d.incluido_guess_em)}${d.usuario_guess ? ' por ' + esc(d.usuario_guess) : ''}</small>`;
+    if (p.tipo === 'contrato_sem_imoview') return `situação no Guess: <b>${esc(d.situacao_guess || '—')}</b> · contrato de ${br(d.data_contrato)} · aluguel ${R$(d.aluguel)} · ${d.eventos_periodo || 0} evento(s) no período<br><small style="color:#64748b">criado no Guess em ${br(d.criado_guess_em)}${d.usuario_guess ? ' por ' + esc(d.usuario_guess) : ''}</small>`;
+    return 'Locador sem conta bancária no Imoview';
+  }
+  function renderPendGuess() {
+    const el = document.getElementById('fin-pendguess-root'); if (!el) return;
+    const q = _pgF.busca.trim().toLowerCase(), n = {}, nt = {};
+    _pg.forEach(p => { n[p.situacao] = (n[p.situacao] || 0) + 1; if (p.situacao === 'pendente') nt[p.tipo] = (nt[p.tipo] || 0) + 1; });
+    const L = _pg.filter(p => (!_pgF.tipo || p.tipo === _pgF.tipo) && (!_pgF.situ || p.situacao === _pgF.situ)
+      && (!q || [p.contrato_guess, p.contrato_imoview, JSON.stringify(p.dados), p.comentario].join(' ').toLowerCase().includes(q)));
+    const chip = (k, v, lb, cor) => `<button class="btn bsm ${_pgF[k] === v ? 'btn-p' : 'btn-o'}" onclick="Financeiro.pgFiltro('${k}','${v}')"${cor && _pgF[k] !== v ? ` style="color:${cor}"` : ''}>${lb}</button>`;
+    el.innerHTML = cab('Pendências Guess × Imoview', 'Conferência de cada backup do Guess: o que está no Guess e falta (ou está diferente) no Imoview. Marque ao resolver.') +
+      `<div class="card" style="padding:10px 14px;margin-bottom:12px;font-size:13px">${_pgCarga ? `Conferência de <b>${br(_pgCarga.gerado_em)}</b> (${esc(_pgCarga.fonte)}), carregada em ${new Date(_pgCarga.carregado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : 'Nenhuma conferência carregada ainda.'}
+        · <b style="color:#b45309">${n.pendente || 0} pendente(s)</b> · ${n.resolvido || 0} resolvida(s) · ${n.nao_precisa || 0} não precisa
+        <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${Object.entries(PG_TIPOS).map(([k, v]) => `<span style="font-size:12px;color:#475569">${esc(v[0])}: <b>${nt[k] || 0}</b></span>`).join(' · ')}</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${chip('tipo', '', 'Todos os tipos')}${Object.entries(PG_TIPOS).map(([k, v]) => chip('tipo', k, esc(v[0]))).join('')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center">${chip('situ', 'pendente', 'Pendentes', '#b45309')}${chip('situ', 'resolvido', 'Resolvidas')}${chip('situ', 'nao_precisa', 'Não precisa')}${chip('situ', '', 'Todas')}
+        <input class="fc" style="max-width:280px;margin-left:auto" placeholder="Buscar contrato, evento, nome…" value="${esc(_pgF.busca)}" oninput="Financeiro.pgBusca(this.value)">
+        <button class="btn btn-o bsm" onclick="Financeiro.pgCsv()">Planilha</button></div>
+      ${_pgF.tipo ? `<div style="font-size:12px;color:#475569;margin-bottom:8px">O que fazer: ${esc(PG_TIPOS[_pgF.tipo][1])}.</div>` : ''}
+      <div class="tw tbl"><table><thead><tr><th>Tipo</th><th>Contrato</th><th>Detalhe</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${L.length ? L.slice(0, 500).map(p => { const s = PG_SIT[p.situacao] || PG_SIT.pendente, c = _ctr.get(p.contrato_imoview) || {};
+        return `<tr><td style="font-size:12px">${esc((PG_TIPOS[p.tipo] || [p.tipo])[0])}</td>
+          <td>${p.contrato_imoview ? `<a href="#" onclick="Financeiro.ficha(${p.contrato_imoview});return false"><b>${p.contrato_imoview}</b></a> <a href="https://app.imoview.com.br/ContratoAluguel/Detalhes/${p.contrato_imoview}" target="_blank" rel="noopener" title="Abrir no Imoview">↗</a>` : '—'}
+            ${p.contrato_guess ? `<br><small style="color:#64748b">Guess ${p.contrato_guess}</small>` : ''}${c.locatario_nome ? `<br><small style="color:#64748b">${esc(c.locatario_nome)}</small>` : ''}</td>
+          <td style="font-size:13px">${pgDetalhe(p)}${p.motivo ? `<br><small style="color:#b45309">${esc(p.motivo)}</small>` : ''}</td>
+          <td>${br(p.vencimento)}</td><td style="text-align:right">${p.valor != null ? R$(p.valor) : '—'}</td>
+          <td style="font-size:12px">${pill(s[0], s[1], s[2])}${p.decidido_por ? `<br><small style="color:#64748b">${esc(p.decidido_por)}${p.decidido_em ? ' · ' + new Date(p.decidido_em).toLocaleDateString('pt-BR') : ''}</small>` : ''}${p.comentario ? `<br><small>${esc(p.comentario)}</small>` : ''}</td>
+          <td style="white-space:nowrap">${p.situacao === 'pendente'
+            ? `<button class="btn btn-p bsm" onclick="Financeiro.pgMarcar(${p.id},'resolvido')">Resolvido</button> <button class="btn btn-o bsm" onclick="Financeiro.pgMarcar(${p.id},'nao_precisa')">Não precisa</button>`
+            : `<button class="btn btn-o bsm" onclick="Financeiro.pgMarcar(${p.id},'pendente')">Desfazer</button>`}</td></tr>`; }).join('')
+        : '<tr><td colspan="7"><div class="empty"><div class="ei">✅</div><p>Nada neste filtro.</p></div></td></tr>'}</tbody></table></div>
+      ${L.length > 500 ? `<div style="font-size:12px;color:#64748b;margin-top:6px">Mostrando 500 de ${L.length}. Use os filtros ou a busca.</div>` : ''}`;
+  }
+  function pgFiltro(k, v) { _pgF[k] = v; renderPendGuess(); }
+  let _pgT; function pgBusca(v) { _pgF.busca = v; clearTimeout(_pgT); _pgT = setTimeout(() => { renderPendGuess(); const i = document.querySelector('#fin-pendguess-root input.fc'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }, 250); }
+  async function pgMarcar(id, situacao) {
+    let comentario = '';
+    if (situacao !== 'pendente') { comentario = prompt(situacao === 'resolvido' ? 'Comentário (opcional): o que foi feito?' : 'Por que não precisa? (opcional)', ''); if (comentario === null) return; }
+    try {
+      const corpo = situacao === 'pendente' ? { situacao, automatico: false, decidido_por: '', decidido_em: null, comentario: '', atualizado_em: new Date().toISOString() }
+        : { situacao, automatico: false, decidido_por: quem(), decidido_em: new Date().toISOString(), comentario: comentario.trim().slice(0, 500), atualizado_em: new Date().toISOString() };
+      const r = await db._fetch(SBU + '/rest/v1/fin_pendencias_guess?id=eq.' + id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(corpo) });
+      if (!r.ok) throw new Error(r.status);
+      Object.assign(_pg.find(p => p.id === id) || {}, corpo); renderPendGuess();
+    } catch (e) { toast('Não gravou: ' + e.message, 'err'); }
+  }
+  function pgCsv() {
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const L = _pg.filter(p => (!_pgF.tipo || p.tipo === _pgF.tipo) && (!_pgF.situ || p.situacao === _pgF.situ));
+    const linhas = [['Tipo', 'Contrato Imoview', 'Guess', 'Evento', 'Nome do evento', 'Lado', 'Vencimento', 'Valor', 'Motivo', 'Situação', 'Quem', 'Quando', 'Comentário']].concat(L.map(p => { const d = p.dados || {};
+      return [(PG_TIPOS[p.tipo] || [p.tipo])[0], p.contrato_imoview, p.contrato_guess, d.evento, d.nome_evento, d.lado, br(p.vencimento), p.valor != null ? String(p.valor).replace('.', ',') : '', p.motivo, (PG_SIT[p.situacao] || [p.situacao])[0], p.decidido_por, p.decidido_em ? new Date(p.decidido_em).toLocaleDateString('pt-BR') : '', p.comentario]; }));
+    const blob = new Blob(['﻿' + linhas.map(l => l.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `pendencias-guess-imoview-${hojeS()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
   async function recarregar() {
     _carregado = 0; await carregar(true).catch(e => toast('Erro: ' + e.message, 'err'));
     const ativa = document.querySelector('.page.active'); const id = ativa && ativa.id;
-    if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-retorno') { if (_retAb) retAbrir(_retAb.r.id); else retorno(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
+    if (id === 'p-fin-painel') painel(); else if (id === 'p-fin-conferencia') renderConf(); else if (id === 'p-fin-ficha') fichaPagina(); else if (id === 'p-fin-relatorios') { _ctrFull = null; relatorios(); } else if (id === 'p-fin-pendguess') pendGuess(); else if (id === 'p-fin-retorno') { if (_retAb) retAbrir(_retAb.r.id); else retorno(); } else if (id === 'p-fin-lotes') { _ctrFull = null; if (_loteAb) loteAbrir(_loteAb.l.id); else if (!_novo) lotes(); }
   }
   window.Financeiro = { painel, conferencia, fichaPagina, procurar, ficha, filtrar, filtrarRemessa, buscar, tratar, desfazer, csv, atualizarAgora, recarregar, relatorios, relTipo, relMes, relCsv, relAbrir,
     lotes, loteNovo, loteComo, loteCampo, loteMarcar, loteData, loteColar, loteSalvar, loteAbrir, loteAprovar, loteCancelar, loteExcluir, loteCsv, loteRepGuess, loteCancelarNovo, loteCancelarSalvar,
-    retorno, retSubir, retAbrir, retFiltro, retMarcar, retLote, retExcluir, retCsv };
+    retorno, retSubir, retAbrir, retFiltro, retMarcar, retLote, retExcluir, retCsv, pendGuess, pgFiltro, pgBusca, pgMarcar, pgCsv };
 })();
