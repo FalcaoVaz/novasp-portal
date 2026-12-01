@@ -71,7 +71,7 @@ exports.handler = async (event) => {
 
   // ── dados do Intelligence (venda + locação) ──
   let INT = null;
-  const vendasOuLoc = so.some(k => ['vendas', 'locacao'].includes(REUNIOES[k].area));
+  const vendasOuLoc = so.some(k => ['vendas', 'locacao', 'adm'].includes(REUNIOES[k].area));
   if (vendasOuLoc) {
     try {
       const seg = process.env.PAUTA_SECRET || ''; if (seg.length < 32) throw new Error('PAUTA_SECRET não configurado');
@@ -124,6 +124,9 @@ exports.handler = async (event) => {
         detalhe: abaixoP.sort((a, b) => captP(a) - captP(b)).map(c => `${c.nome} (${captP(c)})`).join(' · '), dados: { valor: abaixoP.length, meta: 0, pior: 'maior', lista: abaixoP.map(c => ({ nome: c.nome, v: captP(c) })) } });
       if (lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100) && hoje.getUTCDate() >= 8) sug.push({ chave: `leads_queda|${eq}|${mA}`, gravidade: 2, titulo: `Leads da ${eq} ${pct((aA.leads / fracMes / lead3 - 1) * 100)} contra a média de 3 meses`,
         detalhe: `${aA.leads} leads até hoje (ritmo ${Math.round(aA.leads / fracMes)}) × média ${Math.round(lead3)}/mês.`, dados: { valor: aA.leads / fracMes, meta: lead3, pior: 'menor' } });
+      const sai = (INT.captadores_saidos || []).filter(x => x.equipe === eq && x.venda > 0);
+      if (sai.length) { const n = sai.reduce((s, x) => s + x.venda, 0); sug.push({ chave: `captador_saiu|${eq}`, gravidade: 3, titulo: `${n} imóveis de venda ainda com captador que saiu da empresa`,
+        detalhe: sai.map(x => `${x.nome}: ${x.venda} imóvel(is), ${x.sozinho} sem outro captador`).join(' · ') + '. Trocar o captador no Imoview.', dados: { valor: n, meta: 0, pior: 'maior' } }); }
       const cv = aP.leads ? aP.visitas / aP.leads : 0, cvo = convMediaOutras(eq);
       if (cvo && aP.leads >= 30 && cv < cvo * 0.75) sug.push({ chave: `conversao|${eq}|${mP}`, gravidade: 2, titulo: `Conversão de lead em visita da ${eq} abaixo das outras equipes em ${nomeMes(mP)}`,
         detalhe: `${(cv * 100).toFixed(1)}% (${aP.visitas} visitas / ${aP.leads} leads) × ${(cvo * 100).toFixed(1)}% na média das outras equipes.`, dados: { valor: cv, meta: cvo, pior: 'menor' } });
@@ -165,6 +168,9 @@ exports.handler = async (event) => {
       if (hoje.getUTCDate() >= 8 && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_leads|${mA}`, gravidade: 2, titulo: `Leads de locação ${pct((aA.leads / fracMes / lead3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.leads} até hoje (ritmo ${Math.round(aA.leads / fracMes)}) × média ${Math.round(lead3)}/mês.`, dados: { valor: aA.leads / fracMes, meta: lead3, pior: 'menor' } });
       if (hoje.getUTCDate() >= 8 && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_visitas|${mA}`, gravidade: 2, titulo: `Visitas de locação ${pct((aA.visitas / fracMes / vis3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.visitas} até hoje × média ${Math.round(vis3)}/mês.`, dados: { valor: aA.visitas / fracMes, meta: vis3, pior: 'menor' } });
     }
+    const saiL = INT ? (INT.captadores_saidos || []).filter(x => x.locacao > 0) : [];
+    if (saiL.length) { const n = saiL.reduce((s, x) => s + x.locacao, 0); sug.push({ chave: 'loc_captador_saiu', gravidade: 3, titulo: `${n} imóveis de locação ainda com captador que saiu da empresa`,
+      detalhe: saiL.map(x => `${x.nome}: ${x.locacao}`).join(' · ') + '. Trocar o captador no Imoview.', dados: { valor: n, meta: 0, pior: 'maior' } }); }
     blocos.push({ titulo: 'Locação', itens });
     if (saidas.length > novos.length) sug.push({ chave: `loc_saldo|${mA}`, gravidade: 2, titulo: `Mais saídas que contratos novos em ${nomeMes(mA)}`, detalhe: `${saidas.length} rescisões/avisos × ${novos.length} contratos novos.`, dados: { valor: saidas.length - novos.length, meta: 0, pior: 'maior' } });
     if (totAnt != null && totCob > totAnt * 1.1) sug.push({ chave: `loc_inad|${iso(segunda(hoje))}`, gravidade: 2, titulo: `Inadimplência subiu ${pct((totCob / totAnt - 1) * 100)} na semana`, detalhe: `${R$(totAnt)} → ${R$(totCob)} (${ctrCob} contratos).`, dados: { valor: totCob, meta: totAnt, pior: 'maior' } });
@@ -249,6 +255,8 @@ exports.handler = async (event) => {
     if (velhos.length) sug.push({ chave: 'adm_manut_velhos', gravidade: 2, titulo: `${velhos.length} chamado(s) de manutenção abertos há mais de ${lim} dias`, detalhe: '', dados: { valor: velhos.length, meta: 0, pior: 'maior' } });
     if (custo3 && custoA / fracMes > custo3 * (1 + QUEDA / 100) && hoje.getUTCDate() >= 8) sug.push({ chave: `adm_manut_custo|${mA}`, gravidade: 2, titulo: `Custo de manutenção no ritmo de ${R$(custoA / fracMes)} em ${nomeMes(mA)}`, detalhe: `Média dos 3 meses anteriores: ${R$(custo3)}.`, dados: { valor: custoA / fracMes, meta: custo3, pior: 'maior' } });
     if (atrasChaves.length) sug.push({ chave: 'adm_chaves_atraso', gravidade: 2, titulo: `${atrasChaves.length} entrega(s) de chaves com etapa atrasada`, detalhe: 'Ver Administração → Entrega de chaves.', dados: { valor: atrasChaves.length, meta: 0, pior: 'maior' } });
+    const saiSem = INT ? (INT.captadores_saidos || []).filter(x => !x.equipe && x.venda > 0) : [];
+    if (saiSem.length) sug.push({ chave: 'adm_captador_saiu', gravidade: 2, titulo: `${saiSem.reduce((s, x) => s + x.venda, 0)} imóveis de venda com captador fora das equipes (sem equipe conhecida)`, detalhe: saiSem.map(x => `${x.nome}: ${x.venda}`).join(' · '), dados: { valor: saiSem.length, meta: 0, pior: 'maior' } });
     if (altas.length) sug.push({ chave: 'adm_fin_altas', gravidade: 2, titulo: `${altas.length} pendência(s) alta(s) na Conferência do financeiro`, detalhe: 'Ver Financeiro → Conferência, gravidade alta.', dados: { valor: altas.length, meta: 0, pior: 'maior' } });
     return { blocos, sug };
   }
