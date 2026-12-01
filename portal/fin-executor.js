@@ -41,6 +41,16 @@
   $('nspx-x').onclick = e => { e.preventDefault(); if (S.rodando && !confirm('O lote está rodando. Parar e fechar?')) return; S.parar = true; P.style.display = 'none'; };
 
   const S = { codigo: '', lote: null, itens: [], rodando: false, parar: false, n: { ok: 0, erro: 0, pulado: 0 } };
+  // o que o item vai gravar, em português (aparece antes e depois de cada gravação, para quem roda conferir no Imoview)
+  function titulo(tipo, it) {
+    const a = it.antes || {}, d = it.depois || {};
+    if (tipo === 'baixa_repasse') return `repasse ao proprietário cód. ${esc(a.cliente)} · boleto venc. ${br(a.vencimento)} · ${fmt(+d.valor_pago)} · pago no Guess em ${br(d.data)}`;
+    if (tipo === 'baixa_boleto') return `boleto do inquilino venc. ${br(a.vencimento)} · pago ${fmt(+d.valor_pago)} em ${br(d.data)}${+d.juros ? ' (juros ' + fmt(+d.juros) + ')' : ''}`;
+    if (tipo === 'reajuste_data') return `próximo reajuste ${br(a.data_proximo_reajuste)} → ${br(d.data_proximo_reajuste)}`;
+    if (tipo === 'cancelar_contrato') return 'cancelar o contrato (só locação)';
+    return '';
+  }
+  const linkContrato = c => `<a href="/ContratoAluguel/Detalhes/${encodeURIComponent(c)}" target="_blank" style="color:inherit;font-weight:700">contrato ${esc(c)}</a>`;
   window.NSPX = { mostrar: () => { P.style.display = 'flex'; } };
 
   $('nspx-abrir').onclick = async () => {
@@ -55,7 +65,8 @@
         <div style="display:flex;gap:6px;margin-bottom:6px"><button id="nspx-um" style="padding:6px 10px;border:1px solid #047857;border-radius:6px;background:#fff;color:#047857;cursor:pointer">Gravar só o 1º (teste)</button>
           <button id="nspx-todos" style="padding:6px 10px;border:0;border-radius:6px;background:#047857;color:#fff;cursor:pointer">Gravar todos</button>
           <button id="nspx-parar" style="padding:6px 10px;border:1px solid #b91c1c;border-radius:6px;background:#fff;color:#b91c1c;cursor:pointer;display:none">Parar</button></div>
-        <div id="nspx-prog" style="font-size:12px;color:#475569"></div>`;
+        <div id="nspx-prog" style="font-size:12px;color:#475569"></div>
+        ${j.itens.length ? `<div style="font-size:12px;color:#475569;margin:4px 0 6px"><b>Próximos:</b>${j.itens.slice(0, 5).map(it => `<div>• ${linkContrato(it.contrato)} — ${titulo(j.lote.tipo, it)}</div>`).join('')}${j.itens.length > 5 ? `<div>… e mais ${j.itens.length - 5}</div>` : ''}</div>` : ''}`;
       $('nspx-topo').style.display = 'none';
       $('nspx-um').onclick = () => rodar(1);
       $('nspx-todos').onclick = () => { if (confirm(`Gravar ${S.itens.length} item(ns) no Imoview agora?`)) rodar(Infinity); };
@@ -70,7 +81,7 @@
     let feitos = 0;
     while (S.itens.length && feitos < max && !S.parar) {
       const it = S.itens[0];
-      $('nspx-prog').textContent = `Gravando contrato ${it.contrato}… (${S.n.ok} ok · ${S.n.pulado} pulados · ${S.n.erro} erros · faltam ${S.itens.length})`;
+      $('nspx-prog').innerHTML = `Gravando ${linkContrato(it.contrato)} — ${titulo(S.lote.tipo, it)}… (${S.n.ok} ok · ${S.n.pulado} pulados · ${S.n.erro} erros · faltam ${S.itens.length})`;
       let res;
       try { res = await H[S.lote.tipo](it); }
       catch (e) {
@@ -80,7 +91,7 @@
       try { await api({ acao: 'resultado', codigo: S.codigo, item: it.id, situacao: res.situacao, mensagem: res.mensagem || '' }); }
       catch (e) { log('⛔ Gravou no Imoview mas não consegui avisar o portal (' + esc(e.message) + '). Parei para não perder o controle. Contrato ' + it.contrato + ': ' + esc(res.situacao), '#b91c1c'); break; }
       S.itens.shift(); S.n[res.situacao]++; feitos++;
-      log(`${res.situacao === 'ok' ? '✅' : res.situacao === 'pulado' ? '⏭️' : '❌'} <b>${it.contrato}</b> ${esc(res.mensagem || '')}`, res.situacao === 'erro' ? '#b91c1c' : res.situacao === 'pulado' ? '#b45309' : '#047857');
+      log(`${res.situacao === 'ok' ? '✅' : res.situacao === 'pulado' ? '⏭️' : '❌'} ${linkContrato(it.contrato)} — ${titulo(S.lote.tipo, it)}<br><span style="padding-left:18px;display:inline-block">${res.situacao === 'ok' ? 'Gravado' : res.situacao === 'pulado' ? 'Pulado (nada gravado)' : 'Erro'}: ${esc(res.mensagem || '')}</span>`, res.situacao === 'erro' ? '#b91c1c' : res.situacao === 'pulado' ? '#b45309' : '#047857');
       await sleep(700);
     }
     S.rodando = false; $('nspx-parar').style.display = 'none'; $('nspx-um').disabled = $('nspx-todos').disabled = false;
