@@ -16,7 +16,7 @@ const PAUTA_CFG = {
   renata:     {aba:'PAUTA_RENATA',     cor:'#2563EB', dom:'renata',     dow:4, hora:'10:00', lb:'Renata (Moema)',  quinzenal:true, paridade:1},
   christiane: {aba:'PAUTA_CHRISTIANE', cor:'#2563EB', dom:'christiane', dow:4, hora:'11:00', lb:'Christiane',      quinzenal:true, paridade:1},
   // follow-up semanal de locação com a Vivian — toda 6a (01/12/2026; só números, sem notícia)
-  locacao:    {aba:'PAUTA_LOCACAO',    cor:'#0F766E', dom:'locacao',    dow:5,               lb:'Locação',         quinzenal:false, paridade:null}
+  locacao:    {aba:'PAUTA_LOCACAO',    cor:'#0F766E', dom:'locacao',    dow:5, hora:'14:30', lb:'Locação',         quinzenal:false, paridade:null}
 };
 function _pCfg(t){return PAUTA_CFG[t]||PAUTA_CFG.quarta;}
 

@@ -56,3 +56,7 @@
 # Pauta automática das reuniões (01/12/2026): retrato do mês + sugestões fora da meta, dias úteis às 6h de SP (9h UTC)
 [functions."pauta-gerar"]
   schedule = "0 9 * * 1-5"
+
+# E-mail da pauta (02/12/2026): lembrete na manhã da reunião, dias úteis 7h30 de SP (10h30 UTC); só com PAUTA_EMAIL_ATIVO=1
+[functions."pauta-email"]
+  schedule = "30 10 * * 1-5"

@@ -24,6 +24,7 @@ async function initApp() {
     show('nav-chaves-jur');   // Entrega de chaves, só leitura (25/11/2026, js/21-entrega-chaves.js)
     show('nav-processos'); show('nav-prazos'); show('nav-calculo-prazos');
     show('nav-chamados-jur');   // Financeiro desativado (Rodrigo, 12/10/2026: não é usado; tabela fechada no banco)
+    show('nav-padm-jur');       // Processos administrativos: Procon, Reclame Aqui, CRECI (02/12/2026)
     show('nav-acordos-jur');
     show('nav-relatorios-jur');   // Indicadores (painel da Dra. Fernanda, 09/11/2026)
     show('nav-cobrancas-jur');    // Cobranças extrajudiciais da reunião mensal

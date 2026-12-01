@@ -18,7 +18,8 @@ const FIXAS = {
   felippe:    { dow: 4, hora: '10:00', lb: '1:1 Felippe',            quinzenal: true,  part: ['Rodrigo Falcão Vaz', 'Felippe'] },
   emilia:     { dow: 4, hora: '11:00', lb: '1:1 Emilia',             quinzenal: true,  part: ['Rodrigo Falcão Vaz', 'Emilia'] },
   renata:     { dow: 4, hora: '10:00', lb: '1:1 Renata (Moema)',     quinzenal: true,  part: ['Rodrigo Falcão Vaz', 'Renata Navarro'] },
-  christiane: { dow: 4, hora: '11:00', lb: '1:1 Christiane',         quinzenal: true,  part: ['Rodrigo Falcão Vaz', 'Christiane'] }
+  christiane: { dow: 4, hora: '11:00', lb: '1:1 Christiane',         quinzenal: true,  part: ['Rodrigo Falcão Vaz', 'Christiane'] },
+  locacao:    { dow: 5, hora: '14:30', lb: 'Follow-up Locação',      quinzenal: false, part: ['Rodrigo Falcão Vaz', 'Vivian'] }   // 02/12/2026
 };
 const SEMANA_MS = 6048e5;
 // O portal roda no fuso do navegador (−3); a função roda em UTC. Para a paridade sair igual, a conta usa a meia-noite de SP.

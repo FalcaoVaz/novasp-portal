@@ -107,6 +107,9 @@
       <span class="icon">✅</span> Para Revisar
       <span class="badge badge-red" id="badge-para-revisar-nav" style="margin-left:auto;padding:2px 7px;font-size:10px;display:none">0</span>
     </div>
+    <div class="nav-item" id="nav-padm-jur" style="display:none" onclick="goTo('administrativos')">
+      <span class="icon">🏛️</span> Processos administrativos
+    </div>
     <div class="nav-item" id="nav-acordos-jur" style="display:none" onclick="goTo('acordos')">
       <span class="icon">🤝</span> Acordos Extrajudiciais
     </div>
@@ -1160,6 +1163,15 @@
         <div id="ind-conteudo"></div>
       </div>
 
+      <!-- PROCESSOS ADMINISTRATIVOS (02/12/2026): Procon, Reclame Aqui, CRECI, Consumidor.gov e outros — js/22-processos-adm.js -->
+      <div class="page" id="page-administrativos">
+        <div class="page-header flex justify-between items-center">
+          <div><h1>Processos administrativos</h1><p>Procon, Reclame Aqui, CRECI, Consumidor.gov e outros órgãos — prazo de resposta vai para o Controle de Prazos</p></div>
+          <button class="btn btn-primary" onclick="abrirNovoProcessoAdm()">+ Novo processo</button>
+        </div>
+        <div id="padm-conteudo"><div class="text-gray" style="padding:20px">Carregando…</div></div>
+      </div>
+
       <div class="page" id="page-cobrancas">
         <div class="page-header flex justify-between items-center">
           <div>
@@ -2190,14 +2202,14 @@
 <!-- Cachebuster: bump pra forcar pull do JS novo apos cada deploy -->
 <script src="js/00-config.js?v=20261116b"></script>
 <script src="js/01-auth.js?v=20261116b"></script>
-<script src="js/02-init.js?v=20261125a"></script>
+<script src="js/02-init.js?v=20261202a"></script>
 <script src="js/03-planilhas.js?v=20260805b"></script>
 <script src="js/04-processos.js?v=20261118a"></script>
 <script src="js/05-email.js?v=20260805b"></script>
 <script src="js/06-listas.js?v=20261118a"></script>
 <script src="js/07-meus-docs.js?v=20261118a"></script>
 <script src="js/08-chamados.js?v=20260805b"></script>
-<script src="js/09-nav.js?v=20261125a"></script>
+<script src="js/09-nav.js?v=20261202a"></script>
 <script src="js/10-dashboard.js?v=20261016a"></script>
 <script src="js/11-documentos.js?v=20260805b"></script>
 <script src="js/12-uploads.js?v=20260805b"></script>
@@ -2210,5 +2222,6 @@
 <script src="js/17-relatorio-andamentos.js?v=20261118a"></script>
 <script src="js/19-agenda.js?v=20261116b"></script>
 <script src="js/21-entrega-chaves.js?v=20261126a"></script>
+<script src="js/22-processos-adm.js?v=20261202a"></script>
 </body>
 </html>

@@ -483,7 +483,7 @@ const MENUS={
     {ic:'user',          lb:'Pauta Vendas — Emilia · 5a 11h',       pg:'pauta-emilia'},
     {ic:'user',          lb:'Pauta Vendas — Renata · 5a 10h',       pg:'pauta-renata'},
     {ic:'user',          lb:'Pauta Vendas — Christiane · 5a 11h',   pg:'pauta-christiane'},
-    {ic:'home',          lb:'Pauta Locação · 6a',                   pg:'pauta-locacao'}
+    {ic:'home',          lb:'Pauta Locação · 6a 14h30',                   pg:'pauta-locacao'}
   ],
   gestao:[
     {ic:'users',     lb:'Meus Liderados',   pg:'liderados'},

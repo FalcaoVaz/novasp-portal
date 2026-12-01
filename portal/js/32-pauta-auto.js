@@ -11,6 +11,7 @@
 (function () {
   'use strict';
   const AGORA_FN = 'https://falcaovaz.netlify.app/.netlify/functions/pauta-agora';
+  const EMAIL_FN = 'https://falcaovaz.netlify.app/.netlify/functions/pauta-email-teste';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const br = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : '—'; };
   const diaSemana = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return ''; return ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(+m[1], +m[2] - 1, +m[3]).getDay()]; };
@@ -82,7 +83,7 @@
         <div class="pst">${diaSemana(S.dia)}, ${br(S.dia)}${S.cfg.hora ? ' · ' + S.cfg.hora : ''} · ${esc(part)}</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-o" onclick="goTo('pauta-${S.tipo}')">← Pauta</button>
-        ${adm ? `<button class="btn btn-o" onclick="PautaAuto.atualizar(this)">⟳ Atualizar números</button><button class="btn btn-o" onclick="PautaAuto.metas()">Metas</button>` : ''}
+        ${adm ? `<button class="btn btn-o" onclick="PautaAuto.atualizar(this)">⟳ Atualizar números</button><button class="btn btn-o" onclick="PautaAuto.testarEmail(this)" title="Manda o e-mail da manhã desta reunião só para você">✉ Testar e-mail</button><button class="btn btn-o" onclick="PautaAuto.metas()">Metas</button>` : ''}
         <button class="btn btn-p" onclick="PautaAuto.apresentar()">▶ Apresentar</button></div></div>
       <div style="font-size:12px;color:#64748b;margin:-6px 0 12px">${S.retrato ? `Números de ${new Date(S.retrato.gerado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${R.fracao_mes}% do mês (dias úteis)` : 'Ainda sem números para esta reunião — a rotina roda nos dias úteis às 6h' + (adm ? ' (ou clique em ⟳ Atualizar números)' : '') + '.'}</div>
       ${R ? R.blocos.map(b => `<div style="font-weight:700;margin:10px 0 6px">${esc(b.titulo)}</div>
@@ -123,10 +124,28 @@
     try {
       const r = await fetch(AGORA_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify({ reuniao: S ? S.tipo : '' }) });
       const j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.erro || r.status);
-      toast('Atualizando os números. Em cerca de 1 minuto a tela se atualiza sozinha.', 'ok');
-      setTimeout(() => { if (document.getElementById('p-pauta-apresentacao')?.classList.contains('active')) carregar(); }, 70000);
+      toast('Atualizando os números… a tela mostra assim que chegarem (1 a 3 minutos; com notícia nova, um pouco mais).', 'ok');
+      // confere a cada 15 s se o retrato desta reunião foi refeito (até 5 min) e recarrega a tela
+      const antes = S && S.retrato ? S.retrato.gerado_em : '', tipo = S && S.tipo, sem = S && S.semana;
+      for (let i = 0; i < 20; i++) {
+        await new Promise(r => setTimeout(r, 15000));
+        if (!S || S.tipo !== tipo || !document.getElementById('p-pauta-apresentacao')?.classList.contains('active')) break;
+        const [x] = await db.get('pauta_retratos', `?select=gerado_em&reuniao=eq.${S.cfg.aba}&data_reuniao=eq.${sem}`).catch(() => []);
+        if (x && x.gerado_em !== antes) { await carregar(); toast('Números atualizados.', 'ok'); break; }
+      }
     } catch (e) { toast('Não consegui atualizar: ' + e.message, 'err'); }
     if (btn) { btn.disabled = false; btn.textContent = '⟳ Atualizar números'; }
+  }
+
+  // e-mail da manhã (o automático sai às 7h30 do dia da reunião, com PAUTA_EMAIL_ATIVO=1); aqui vai só para quem clicou
+  async function testarEmail(btn) {
+    if (!S) return; if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
+    try {
+      const r = await fetch(EMAIL_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify({ reuniao: S.tipo }) });
+      const j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.erro || r.status);
+      toast(`E-mail de teste enviado para ${j.para}. No dia, vai para ${j.participantes} participante(s)` + (j.sem_email && j.sem_email.length ? ` (sem e-mail: ${j.sem_email.join(', ')})` : '') + '.', 'ok');
+    } catch (e) { toast('Não enviou: ' + e.message, 'err'); }
+    if (btn) { btn.disabled = false; btn.textContent = '✉ Testar e-mail'; }
   }
 
   // ── metas ──
@@ -221,5 +240,5 @@
     t.value = ''; r.value = ''; t.focus();
   }
 
-  window.PautaAuto = { abrir, carregar, decidir, atualizar, metas, salvarMeta, voltar: () => { if (S) render(); }, apresentar, ir, fechar, encaminhar, proxima };
+  window.PautaAuto = { abrir, carregar, decidir, atualizar, testarEmail, metas, salvarMeta, voltar: () => { if (S) render(); }, apresentar, ir, fechar, encaminhar, proxima };
 })();
