@@ -172,7 +172,47 @@ exports.handler = async (event) => {
       cor: ['MELHORAR_ANUNCIO', 'REVER_TUDO'].includes(k) && f(k) ? 'amarelo' : '' })) });
     const ruins = f('MELHORAR_ANUNCIO') + f('REVER_TUDO');
     if (ruins) sug.push({ chave: `mkt_farol|${mA}`, gravidade: 2, titulo: `${ruins} anúncios ativos para melhorar ou rever (Farol)`, detalhe: `Melhorar anúncio: ${f('MELHORAR_ANUNCIO')} · Rever tudo: ${f('REVER_TUDO')}. Lista no NSP Intelligence → Farol.`, dados: { valor: ruins, meta: 0, pior: 'maior' } });
-    blocos.push({ titulo: 'Investimento em mídia', itens: [{ rotulo: 'Meta / Google', valor: '—', nota: 'gasto ainda não conectado ao Intelligence' }] });
+    // investimento em portais (planilha de ROI do BI no Intelligence) × leads do Imoview por canal — 01/12/2026
+    const ROI = INT.roi || [], CANAL = { 'GRUPO ZAP': 'Grupo ZAP', 'CHAVES NA MÃO': 'Chaves na Mão', 'IMOVELWEB': 'Imovelweb', 'SITE NOVA SÃO PAULO': 'Site Nova S. Paulo', 'FACEBOOK': 'Facebook' };
+    const NOME = { 'GRUPO ZAP': 'Grupo ZAP', 'CHAVES NA MÃO': 'Chaves na Mão', 'IMOVELWEB': 'Imovelweb', 'SITE NOVA SÃO PAULO': 'Site Nova SP', 'FACEBOOK': 'Facebook / Meta' };
+    const mesesInv = [...new Set(ROI.filter(r => r.inv_total > 0).map(r => r.mes))].sort();
+    const mInv = mesesInv.filter(m => m <= mP).pop();
+    if (mInv) {
+      const portais = [...new Set(ROI.filter(r => r.mes === mInv).map(r => r.portal))];
+      const lin = portais.map(pt => {
+        const rs = ROI.filter(r => r.mes === mInv && r.portal === pt), inv = Math.max(...rs.map(r => r.inv_total || 0));
+        const ld = fin => (C.find(x => x.mes === mP && x.finalidade === fin && x.canal === CANAL[pt]) || { leads: 0 }).leads;
+        const lv = ld('venda'), ll = ld('locacao'), leads = lv + ll;
+        return { pt, inv, lv, ll, leads, cpl: leads ? inv / leads : null };
+      }).filter(x => x.inv > 0).sort((a, b) => b.inv - a.inv);
+      const totInv = lin.reduce((s, x) => s + x.inv, 0), totLeads = lin.reduce((s, x) => s + x.leads, 0), cplMedio = totLeads ? totInv / totLeads : 0;
+      const caro = x => x.inv >= 3000 && cplMedio && (x.cpl == null || x.cpl > cplMedio * 2);
+      blocos.push({ titulo: `Investimento em portais — ${nomeMes(mP)}`, itens: [
+        { rotulo: 'Total investido', valor: R$(totInv), nota: `${totLeads} leads · ${R$(cplMedio)} por lead${mInv !== mP ? ` · valores de ${nomeMes(mInv)} (planilha ainda sem ${nomeMes(mP)})` : ''}` },
+        ...lin.map(x => ({ rotulo: NOME[x.pt] || x.pt, valor: R$(x.inv), nota: `${x.leads} leads (venda ${x.lv} · locação ${x.ll}) · ${x.cpl == null ? 'sem lead' : R$(x.cpl) + ' por lead'}`, cor: caro(x) ? 'vermelho' : '' }))] });
+      for (const x of lin.filter(caro)) sug.push({ chave: `mkt_cpl|${x.pt}|${mP}`, gravidade: 2,
+        titulo: `${NOME[x.pt] || x.pt}: ${x.cpl == null ? 'nenhum lead' : R$(x.cpl) + ' por lead'} em ${nomeMes(mP)} (média dos portais ${R$(cplMedio)})`,
+        detalhe: `Investimento ${R$(x.inv)} no mês · ${x.leads} leads no Imoview (venda ${x.lv} · locação ${x.ll}). Vale rever o plano ou o destaque dos anúncios nesse portal.`, dados: { valor: x.cpl || x.inv, meta: cplMedio, pior: 'maior' } });
+      // retorno: últimos 3 meses em que a planilha já tem os negócios lançados
+      const comMes = m => ROI.filter(r => r.mes === m).reduce((s, r) => s + (r.com || 0), 0);
+      const mRes = [...new Set(ROI.map(r => r.mes))].sort().filter(m => m <= mP && comMes(m) > 0).slice(-3);
+      if (mRes.length) {
+        const ret = portais.map(pt => {
+          const rs = ROI.filter(r => mRes.includes(r.mes) && r.portal === pt);
+          const inv = mRes.reduce((s, m) => s + Math.max(0, ...rs.filter(r => r.mes === m).map(r => r.inv_total || 0)), 0);
+          return { pt, inv, conv: rs.reduce((s, r) => s + (r.conv || 0), 0), com: rs.reduce((s, r) => s + (r.com || 0), 0) };
+        }).filter(x => x.inv > 0).sort((a, b) => b.com - a.com);
+        const per = mRes.length > 1 ? `${nomeMes(mRes[0])} a ${nomeMes(mRes[mRes.length - 1])}` : nomeMes(mRes[0]);
+        blocos.push({ titulo: `Retorno dos portais — ${per} (planilha de ROI)`, itens: ret.map(x => ({ rotulo: NOME[x.pt] || x.pt,
+          valor: `${String(Math.round(x.conv * 10) / 10).replace('.', ',')} negócio${x.conv === 1 ? '' : 's'}`, nota: `comissão ${R$(x.com)} · investido ${R$(x.inv)} · ${x.inv ? (x.com / x.inv).toFixed(1).replace('.', ',') + '× o investido' : ''}`,
+          cor: !x.conv && x.inv >= 9000 ? 'vermelho' : x.com >= x.inv ? 'verde' : '' })) });
+        for (const x of ret.filter(x => !x.conv && x.inv >= 9000)) sug.push({ chave: `mkt_sem_retorno|${x.pt}|${mRes[mRes.length - 1]}`, gravidade: 2,
+          titulo: `${NOME[x.pt] || x.pt}: ${R$(x.inv)} investidos em ${per} e nenhum negócio atribuído`, detalhe: 'Pela planilha de ROI do BI. Manter, renegociar ou cortar?', dados: { valor: x.inv, meta: 0, pior: 'maior' } });
+      }
+    }
+    const MID = (INT.midia || []).filter(x => x.mes === mP && x.gasto > 0);
+    if (MID.length) blocos.push({ titulo: `Mídia paga (Meta / Google) — ${nomeMes(mP)}`, itens: MID.map(x => ({ rotulo: x.plataforma, valor: R$(x.gasto),
+      nota: `${x.cliques} cliques · ${Math.round(x.leads)} leads na plataforma${x.leads ? ' · ' + R$(x.gasto / x.leads) + ' por lead' : ''}` })) });
     return { blocos, sug };
   }
 
