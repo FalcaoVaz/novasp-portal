@@ -271,6 +271,8 @@ function goTo(pg){
   if(pg==='pauta-felippe')renderPauta('felippe');
   if(pg==='pauta-christiane')renderPauta('christiane');
   if(pg==='pauta-emilia')renderPauta('emilia');
+  if(pg==='pauta-locacao')renderPauta('locacao');                                   // 01/12/2026
+  if(pg==='pauta-apresentacao' && window.PautaAuto) PautaAuto.carregar();           // apresentação da reunião (01/12/2026)
   if(pg==='horarios')renderHor();
   // Gestao
   if(pg==='liderados')   carregarLiderados?.();

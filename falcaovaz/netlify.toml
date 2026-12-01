@@ -52,3 +52,7 @@
 
 [functions."financeiro-resumo"]
   schedule = "0 11 * * 1-5"
+
+# Pauta automática das reuniões (01/12/2026): retrato do mês + sugestões fora da meta, dias úteis às 6h de SP (9h UTC)
+[functions."pauta-gerar"]
+  schedule = "0 9 * * 1-5"

@@ -357,7 +357,8 @@ const GRUPOS={
   renata:     ['Renata Navarro'],
   felippe:    ['Felippe'],
   christiane: ['Christiane'],
-  emilia:     ['Emilia']
+  emilia:     ['Emilia'],
+  locacao:    ['Vivian']
 };
 
 // Lideres autorizados a usar o modulo Gestao & Feedback.
@@ -481,7 +482,8 @@ const MENUS={
     {ic:'user',          lb:'Pauta Vendas — Felippe · 5a 10h',      pg:'pauta-felippe'},
     {ic:'user',          lb:'Pauta Vendas — Emilia · 5a 11h',       pg:'pauta-emilia'},
     {ic:'user',          lb:'Pauta Vendas — Renata · 5a 10h',       pg:'pauta-renata'},
-    {ic:'user',          lb:'Pauta Vendas — Christiane · 5a 11h',   pg:'pauta-christiane'}
+    {ic:'user',          lb:'Pauta Vendas — Christiane · 5a 11h',   pg:'pauta-christiane'},
+    {ic:'home',          lb:'Pauta Locação · 6a',                   pg:'pauta-locacao'}
   ],
   gestao:[
     {ic:'users',     lb:'Meus Liderados',   pg:'liderados'},
@@ -897,7 +899,7 @@ const TITLES={
   tarefas:'Tarefas',agenda:'Agenda',horarios:'Horários Livres',
   'ativ-semanais':'Atividades Semanais',
   'pauta-terca':'Pauta Mkt','pauta-quarta':'Pauta Adm','pauta-juridico':'Pauta Jurídico',
-  'pauta-renata':'Pauta Vendas — Renata (Moema)','pauta-felippe':'Pauta Vendas — Felippe',
+  'pauta-renata':'Pauta Vendas — Renata (Moema)','pauta-felippe':'Pauta Vendas — Felippe','pauta-locacao':'Pauta Locação — follow-up','pauta-apresentacao':'Reunião — preparar e apresentar',
   'pauta-christiane':'Pauta Vendas — Christiane','pauta-emilia':'Pauta Vendas — Emilia',
   auditoria:'Auditoria — quem mexeu em quê',
   recrutamento:'Recrutamento — Funil de Corretores',

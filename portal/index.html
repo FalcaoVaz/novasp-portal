@@ -977,7 +977,7 @@
       <div class="page" id="p-pauta-quarta">
         <div class="ph">
           <div><h1 class="pt">Pauta Adm</h1><div class="pst" id="prox-qua">—</div></div>
-          <button class="btn btn-p" onclick="openPauta('quarta')">+ Item</button>
+          <div style="display:flex;gap:8px"><button class="btn btn-o" onclick="PautaAuto.abrir('quarta')">📊 Números e apresentação</button><button class="btn btn-p" onclick="openPauta('quarta')">+ Item</button></div>
         </div>
         <div class="flex aic g2" style="margin-bottom:16px">
           <button class="btn btn-o bsm" onclick="chReu('quarta',-1)">←</button>
@@ -991,7 +991,7 @@
       <div class="page" id="p-pauta-juridico">
         <div class="ph">
           <div><h1 class="pt">Pauta Jurídico</h1><div class="pst" id="prox-jur">—</div></div>
-          <button class="btn btn-p" onclick="openPauta('juridico')">+ Item</button>
+          <div style="display:flex;gap:8px"><button class="btn btn-o" onclick="PautaAuto.abrir('juridico')">📊 Números e apresentação</button><button class="btn btn-p" onclick="openPauta('juridico')">+ Item</button></div>
         </div>
         <div class="flex aic g2" style="margin-bottom:16px">
           <button class="btn btn-o bsm" onclick="chReu('juridico',-1)">←</button>
@@ -1005,7 +1005,7 @@
       <div class="page" id="p-pauta-renata">
         <div class="ph">
           <div><h1 class="pt">Pauta Vendas — Renata (Moema)</h1><div class="pst" id="prox-renata">—</div></div>
-          <button class="btn btn-p" onclick="openPauta('renata')">+ Item</button>
+          <div style="display:flex;gap:8px"><button class="btn btn-o" onclick="PautaAuto.abrir('renata')">📊 Números e apresentação</button><button class="btn btn-p" onclick="openPauta('renata')">+ Item</button></div>
         </div>
         <div class="flex aic g2" style="margin-bottom:16px">
           <button class="btn btn-o bsm" onclick="chReu('renata',-1)">←</button>
@@ -1019,7 +1019,7 @@
       <div class="page" id="p-pauta-felippe">
         <div class="ph">
           <div><h1 class="pt">Pauta Vendas — Felippe</h1><div class="pst" id="prox-felippe">—</div></div>
-          <button class="btn btn-p" onclick="openPauta('felippe')">+ Item</button>
+          <div style="display:flex;gap:8px"><button class="btn btn-o" onclick="PautaAuto.abrir('felippe')">📊 Números e apresentação</button><button class="btn btn-p" onclick="openPauta('felippe')">+ Item</button></div>
         </div>
         <div class="flex aic g2" style="margin-bottom:16px">
           <button class="btn btn-o bsm" onclick="chReu('felippe',-1)">←</button>
@@ -1029,11 +1029,28 @@
         <div id="pc-felippe"></div>
       </div>
 
+      <!-- PAUTA LOCAÇÃO (follow-up semanal com a Vivian — sexta; 01/12/2026) -->
+      <div class="page" id="p-pauta-locacao">
+        <div class="ph">
+          <div><h1 class="pt">Pauta Locação — follow-up</h1><div class="pst" id="prox-locacao">—</div></div>
+          <div style="display:flex;gap:8px"><button class="btn btn-o" onclick="PautaAuto.abrir('locacao')">📊 Números e apresentação</button><button class="btn btn-p" onclick="openPauta('locacao')">+ Item</button></div>
+        </div>
+        <div class="flex aic g2" style="margin-bottom:16px">
+          <button class="btn btn-o bsm" onclick="chReu('locacao',-1)">←</button>
+          <span style="font-weight:600;min-width:160px;text-align:center" id="rw-locacao">—</span>
+          <button class="btn btn-o bsm" onclick="chReu('locacao',1)">→</button>
+        </div>
+        <div id="pc-locacao"></div>
+      </div>
+
+      <!-- APRESENTAÇÃO DA REUNIÃO (01/12/2026): retrato do mês, sugestões (aprovar/recusar), slides -->
+      <div class="page" id="p-pauta-apresentacao"><div id="pa-root">Carregando…</div></div>
+
       <!-- PAUTA CHRISTIANE (1:1 quinzenal — sexta, paridade 0) -->
       <div class="page" id="p-pauta-christiane">
         <div class="ph">
           <div><h1 class="pt">Pauta Vendas — Christiane</h1><div class="pst" id="prox-christiane">—</div></div>
-          <button class="btn btn-p" onclick="openPauta('christiane')">+ Item</button>
+          <div style="display:flex;gap:8px"><button class="btn btn-o" onclick="PautaAuto.abrir('christiane')">📊 Números e apresentação</button><button class="btn btn-p" onclick="openPauta('christiane')">+ Item</button></div>
         </div>
         <div class="flex aic g2" style="margin-bottom:16px">
           <button class="btn btn-o bsm" onclick="chReu('christiane',-1)">←</button>
@@ -1047,7 +1064,7 @@
       <div class="page" id="p-pauta-emilia">
         <div class="ph">
           <div><h1 class="pt">Pauta Vendas — Emilia</h1><div class="pst" id="prox-emilia">—</div></div>
-          <button class="btn btn-p" onclick="openPauta('emilia')">+ Item</button>
+          <div style="display:flex;gap:8px"><button class="btn btn-o" onclick="PautaAuto.abrir('emilia')">📊 Números e apresentação</button><button class="btn btn-p" onclick="openPauta('emilia')">+ Item</button></div>
         </div>
         <div class="flex aic g2" style="margin-bottom:16px">
           <button class="btn btn-o bsm" onclick="chReu('emilia',-1)">←</button>
@@ -1911,13 +1928,13 @@
 <script src="js/00-icons.js?v=20261109a"></script>
 <script src="js/00-config.js?v=20261121a"></script>
 <script src="js/01-state.js?v=20260911d"></script>
-<script src="js/02-manutencao.js?v=20261201a"></script>
+<script src="js/02-manutencao.js?v=20261201b"></script>
 <script src="js/03-auth.js?v=20261117a"></script>
-<script src="js/04-init.js?v=20261201a"></script>
+<script src="js/04-init.js?v=20261201b"></script>
 <script src="js/05-crud.js?v=20260911d"></script>
 <script src="js/06-tarefas.js?v=20261113a"></script>
 <script src="js/07-agenda.js?v=20261123a"></script>
-<script src="js/08-pauta.js?v=20261118a"></script>
+<script src="js/08-pauta.js?v=20261201b"></script>
 <script src="js/09-horarios.js?v=20260911d"></script>
 <script src="js/10-modais.js?v=20260911d"></script>
 <script src="js/11-gestao.js?v=20260911d"></script>
@@ -1942,6 +1959,7 @@
 <script src="js/29-entrega-chaves.js?v=20261126a"></script>
 <script src="js/30-cobranca.js?v=20261129a"></script>
 <script src="js/31-financeiro.js?v=20261130f"></script>
+<script src="js/32-pauta-auto.js?v=20261201a"></script>
 <script src="js/25-bussola.js?v=20261110a"></script>
 <script src="js/24-recrutamento.js?v=20261124a"></script>
 </body>
