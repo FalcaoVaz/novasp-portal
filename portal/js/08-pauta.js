@@ -105,6 +105,25 @@ function _proxLabel(cfg){
 // Navegação: quinzenais pulam 2 semanas por clique (sempre caem em semana de reunião).
 function chReu(t,d){_pAddOff(t, _pCfg(t).quinzenal ? d*2 : d);renderPauta(t);}
 
+// Tarefas do grupo de uma reunião (usado pela página da pauta e pela apresentação/e-mail — 02/12/2026).
+// 18/11/2026: o Rodrigo está em todas as reuniões — ele não decide a pauta. Conta quem MAIS é responsável
+// (Rodrigo + Vitor = só jurídico). Tarefa só do Rodrigo continua nas reuniões cujo grupo tem o Rodrigo.
+// Concluída só aparece se foi concluída na semana wk.
+function pautaTarefasDoGrupo(tipo, todasT, wk){
+  const primeirosNomes = (GRUPOS[tipo] || []).map(n => n.toLowerCase().split(' ')[0]).filter(Boolean);
+  return (todasT || []).filter(x=>{
+    const respText = String(x.responsavel||x.Responsavel||'').toLowerCase();
+    const partes = respText.split(/[,;]/).map(s=>s.trim()).filter(Boolean);
+    const outros = partes.filter(p => !p.startsWith('rodrigo'));
+    const alvo = outros.length ? outros : partes;
+    if(!alvo.some(p => primeirosNomes.some(n => p.includes(n)))) return false;
+    const st = (x.status||'').toString().toLowerCase();
+    const dc = String(x.data_conclusao||x.Data_conclusao||'');
+    if(st.includes('conclu')) return dc.startsWith(wk);
+    return true;
+  });
+}
+
 async function renderPauta(tipo){
   const cfg=_pCfg(tipo);
   // Quinzenal: alinha a semana exibida à paridade da reunião (a semana atual pode
@@ -149,21 +168,7 @@ async function renderPauta(tipo){
   try{
     const respT = await pTarefas;
     const todasT = gasParseRows(respT);
-    const grupoNomes = GRUPOS[tipo] || [];
-    const primeirosNomes = grupoNomes.map(n => n.toLowerCase().split(' ')[0]).filter(Boolean);
-    tarefasPend = todasT.filter(x=>{
-      const respText = String(x.responsavel||x.Responsavel||'').toLowerCase();
-      // 18/11/2026: o Rodrigo está em todas as reuniões — ele não decide a pauta. Conta quem MAIS é responsável
-      // (Rodrigo + Vitor = só jurídico). Tarefa só do Rodrigo continua em todas, como antes.
-      const partes = respText.split(/[,;]/).map(s=>s.trim()).filter(Boolean);
-      const outros = partes.filter(p => !p.startsWith('rodrigo'));
-      const alvo = outros.length ? outros : partes;
-      if(!alvo.some(p => primeirosNomes.some(n => p.includes(n)))) return false;
-      const st = (x.status||'').toString().toLowerCase();
-      const dc = String(x.data_conclusao||x.Data_conclusao||'');
-      if(st.includes('conclu')) return dc.startsWith(wk);
-      return true;
-    });
+    tarefasPend = pautaTarefasDoGrupo(tipo, todasT, wk);
     console.log('Tarefas em',tipo,':',tarefasPend.length,'na pauta de',todasT.length);
   }catch(e){console.warn('Tarefas em pauta:',e.message);}
 
@@ -232,8 +237,11 @@ async function renderPauta(tipo){
     }))
   ];
 
+  // Sugestões automáticas (números fora da meta + notícia) para aprovar aqui mesmo — só admin, só na semana da próxima reunião
+  const sugBox = `<div id="pa-sug-${tipo}"></div>`;
+  if(window.PautaAuto && PautaAuto.sugestoesNaPauta) setTimeout(() => PautaAuto.sugestoesNaPauta(tipo, wk), 0);
   if(!todosItens.length){
-    el.innerHTML=`<div class="empty"><p style="color:#94a3b8;font-size:13px;padding:24px;text-align:center">Nenhum item para essa reunião.</p></div>`;
+    el.innerHTML=sugBox+`<div class="empty"><p style="color:#94a3b8;font-size:13px;padding:24px;text-align:center">Nenhum item para essa reunião.</p></div>`;
     return;
   }
 
@@ -302,7 +310,7 @@ async function renderPauta(tipo){
     `;
   };
 
-  el.innerHTML =
+  el.innerHTML = sugBox +
     renderSecao('Itens da Pauta', 'Pontos cadastrados manualmente para a reunião.', itensPauta) +
     renderSecao('Tarefas do Grupo', 'Tarefas em aberto cujos responsáveis participam desta reunião.', itensTarefa);
 }

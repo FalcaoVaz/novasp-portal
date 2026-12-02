@@ -14,6 +14,19 @@ const REU = {
   juridico:   { aba: 'PAUTA_JURIDICO',   dow: 3, q: 'jur', hora: '11:00', titulo: 'Reunião do Jurídico',    pag: 'Pauta Jurídico',             part: ['Rodrigo Falcão Vaz', 'Fernanda Araujo', 'Vitor Cordeiro', 'Edna Rebesco', 'Durval Falcão Vaz', 'Janaina Alves'] },
   locacao:    { aba: 'PAUTA_LOCACAO',    dow: 5, q: null,  hora: '14:30', titulo: 'Follow-up de Locação',   pag: 'Pauta Locação',              part: ['Rodrigo Falcão Vaz', 'Vivian'] },
 };
+// grupos de cada reunião para as "Tarefas do grupo" — igual ao portal (js/02-manutencao.js GRUPOS + js/08-pauta.js pautaTarefasDoGrupo)
+const GRUPOS = { terca: ['Anderson', 'Thais', 'Rodrigo Falcão Vaz'], quarta: ['Vivian', 'Nogueira', 'João Marcos', 'Rodrigo Falcão Vaz'],
+  juridico: ['Fernanda Araujo', 'Vitor Cordeiro', 'Edna Rebesco', 'Janaina Alves', 'Rodrigo Falcão Vaz'],
+  renata: ['Renata Navarro'], felippe: ['Felippe'], christiane: ['Christiane'], emilia: ['Emilia'], locacao: ['Vivian'] };
+function tarefasDoGrupo(k, todas) {
+  const nomes = (GRUPOS[k] || []).map(n => n.toLowerCase().split(' ')[0]).filter(Boolean);
+  return (Array.isArray(todas) ? todas : []).filter(x => {
+    if (/conclu/i.test(x.status || '')) return false;
+    const partes = String(x.responsavel || '').toLowerCase().split(/[,;]/).map(t => t.trim()).filter(Boolean);
+    const outros = partes.filter(t => !t.startsWith('rodrigo')), alvo = outros.length ? outros : partes;
+    return alvo.some(t => nomes.some(n => t.includes(n)));
+  });
+}
 const POR_ID = { Nogueira: '464e6ac3-92aa-4142-937d-a8836fc43f1d' };   // nome no cadastro é diferente do usado na pauta
 const SP = 3 * 3600e3, SEMANA = 6048e5;
 const spHoje = () => { const d = new Date(Date.now() - SP); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
@@ -29,12 +42,17 @@ const COR = { verde: '#047857', amarelo: '#b45309', vermelho: '#b91c1c' };
 
 async function montar(rest, k, dia) {
   const c = REU[k], semana = iso(segunda(dia));
-  const [[ret], itens, sug] = await Promise.all([
+  const [[ret], itens, sug, tars] = await Promise.all([
     rest(`pauta_retratos?select=dados,gerado_em&reuniao=eq.${c.aba}&data_reuniao=eq.${semana}`).then(r => r.json()),
     rest(`calendar_pauta?select=item,responsavel,status,data_reuniao&reuniao=eq.${c.aba}&data_reuniao=lte.${semana}&order=data_reuniao.asc,id.asc`).then(r => r.json()),
     rest(`pauta_sugestoes?select=tipo,titulo,detalhe,fonte,link&reuniao=eq.${c.aba}&data_reuniao=eq.${semana}&status=eq.aprovada&order=gravidade.desc,ordem.asc`).then(r => r.json()),
+    rest('calendar_tarefas?select=titulo,responsavel,status').then(r => r.json()).catch(() => []),
   ]);
   const abertos = (Array.isArray(itens) ? itens : []).filter(i => !/conclu/i.test(i.status || ''));
+  // + tarefas do grupo em aberto (02/12/2026 — antes o e-mail só tinha os itens cadastrados na pauta)
+  const nrm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+  const vistos = new Set(abertos.map(i => nrm(i.item)));
+  for (const t of tarefasDoGrupo(k, tars)) { const n = nrm(t.titulo); if (n && !vistos.has(n)) { vistos.add(n); abertos.push({ item: t.titulo, responsavel: t.responsavel }); } }
   const noticia = (Array.isArray(sug) ? sug : []).find(s => s.tipo === 'noticia');
   const R = ret && ret.dados;
   const bloco = b => `<div style="margin:10px 0 4px;font-weight:700">${esc(b.titulo)}</div><table style="border-collapse:collapse;font-size:13px;width:100%">${b.itens.map(i =>

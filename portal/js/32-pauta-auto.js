@@ -48,14 +48,23 @@
     el.innerHTML = '<div style="padding:20px;color:#94a3b8">Carregando…</div>';
     try {
       const aba = S.cfg.aba;
-      const [ret, sugs, itens] = await Promise.all([
+      const [ret, sugs, itens, tars] = await Promise.all([
         db.get('pauta_retratos', `?select=*&reuniao=eq.${aba}&data_reuniao=eq.${S.semana}`),
         db.get('pauta_sugestoes', `?select=*&reuniao=eq.${aba}&data_reuniao=eq.${S.semana}&order=gravidade.desc,ordem.asc,id.asc`),
         db.get('calendar_pauta', `?select=id,item,responsavel,status,data_reuniao,comentario&reuniao=eq.${aba}&order=data_reuniao.asc,id.asc`),
+        gasGetCached(GAS_CALENDAR, { action: 'read', sheet: 'TAREFAS' }).then(gasParseRows).catch(() => []),
       ]);
       S.retrato = (ret || [])[0] || null; S.sugs = sugs || [];
-      // itens da pauta desta reunião: pendentes de qualquer semana até esta + concluídos nesta semana
-      S.itens = (itens || []).filter(x => { const st = String(x.status || '').toLowerCase(); return st.includes('conclu') ? false : String(x.data_reuniao || '') <= S.semana; });
+      // itens da pauta desta reunião: pendentes de qualquer semana até esta (os concluídos não entram na apresentação)
+      const nat = (itens || []).filter(x => { const st = String(x.status || '').toLowerCase(); return st.includes('conclu') ? false : String(x.data_reuniao || '') <= S.semana; });
+      // + tarefas do grupo em aberto (mesma regra da página da pauta — 02/12/2026: antes a apresentação dizia "Sem itens" com 9 tarefas na tela)
+      const nrm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+      const vistos = new Set(nat.map(x => nrm(x.item)));
+      const tg = (typeof pautaTarefasDoGrupo === 'function' ? pautaTarefasDoGrupo(S.tipo, tars, S.semana) : [])
+        .filter(t => !String(t.status || '').toLowerCase().includes('conclu'))
+        .filter(t => { const k = nrm(t.titulo); if (!k || vistos.has(k)) return false; vistos.add(k); return true; })
+        .map(t => ({ id: t.id, item: t.titulo, responsavel: t.responsavel || '', status: t.status || 'Não iniciado', prazo: t.prazo || '', tarefa: true }));
+      S.itens = nat.concat(tg);
       render();
     } catch (e) { el.innerHTML = `<div class="card"><div class="cb" style="color:#b91c1c">Erro: ${esc(/pauta_|metas|relation|schema cache/i.test(e.message) ? 'falta rodar o SQL sql/2026-12-01-pauta-automatica.sql' : e.message)}</div></div>`; }
   }
@@ -94,10 +103,10 @@
       ${apr.length ? apr.map(s => sug(s, adm ? `<button class="btn btn-o bsm" onclick="PautaAuto.decidir(${s.id},'pendente')" title="Volta para decidir e tira o item da pauta">Desfazer</button>` : '')).join('') : '<div style="font-size:13px;color:#64748b">Nada aprovado ainda.</div>'}
       ${adm && rec.length ? `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:13px;color:#64748b">${rec.length} recusada(s)</summary>${rec.map(s => sug(s, `<button class="btn btn-o bsm" onclick="PautaAuto.decidir(${s.id},'pendente')">Desfazer</button>`)).join('')}</details>` : ''}
       <div style="font-weight:700;margin:18px 0 6px">Itens da pauta <span style="font-weight:400;color:#64748b">(${S.itens.length} em aberto)</span></div>
-      ${S.itens.length ? `<div class="tw tbl"><table><thead><tr><th>Item</th><th>Responsável</th><th>Status</th></tr></thead><tbody>${S.itens.map(i => `<tr><td>${esc(i.item)}</td><td>${esc(i.responsavel)}</td><td>${esc(i.status)}</td></tr>`).join('')}</tbody></table></div>` : '<div style="font-size:13px;color:#64748b">Sem itens em aberto.</div>'}`;
+      ${S.itens.length ? `<div class="tw tbl"><table><thead><tr><th>Item</th><th>Responsável</th><th>Status</th></tr></thead><tbody>${S.itens.map(i => `<tr><td>${i.tarefa ? '<span style="font-size:11px;color:#64748b">📋 tarefa</span> ' : ''}${esc(i.item)}</td><td>${esc(i.responsavel)}</td><td>${esc(i.status)}</td></tr>`).join('')}</tbody></table></div>` : '<div style="font-size:13px;color:#64748b">Sem itens em aberto.</div>'}`;
   }
 
-  async function decidir(id, status) {
+  async function decidir(id, status, naPauta) {
     if (!ehAdmin() || !S) return;
     const s = S.sugs.find(x => x.id === id); if (!s) return;
     try {
@@ -116,9 +125,33 @@
       const r = await db._fetch(SBU + '/rest/v1/pauta_sugestoes?id=eq.' + id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(patch) });
       if (!r.ok) throw new Error('não gravou (' + r.status + ')');
       if (typeof _gasCache !== 'undefined' && _gasCache && _gasCache.clear) _gasCache.clear();
-      await carregar();
+      if (naPauta) { toast(status === 'aprovada' ? 'Aprovada — entrou na pauta e na apresentação.' : status === 'recusada' ? 'Recusada.' : 'Desfeito.', 'ok'); if (typeof renderPauta === 'function') renderPauta(S.tipo); }
+      else await carregar();
     } catch (e) { toast('Erro: ' + e.message, 'err'); }
   }
+  // Sugestões na própria página da pauta (02/12/2026): o Rodrigo procurava ali e não achava — antes só apareciam em "📊 Números e apresentação".
+  async function sugestoesNaPauta(tipo, wk) {
+    const box = document.getElementById('pa-sug-' + tipo); if (!box || !ehAdmin() || !PAUTA_CFG[tipo]) return;
+    const p = proxima(tipo); if (!p || p.semana !== wk) { box.innerHTML = ''; return; }
+    let sugs = [];
+    try { sugs = await db.get('pauta_sugestoes', `?select=*&reuniao=eq.${PAUTA_CFG[tipo].aba}&data_reuniao=eq.${p.semana}&order=gravidade.desc,ordem.asc,id.asc`) || []; } catch (e) { return; }
+    S = { tipo, cfg: PAUTA_CFG[tipo], dia: p.dia, semana: p.semana, retrato: null, sugs, itens: [], aba: 'preparar' };
+    const pend = sugs.filter(s => s.status === 'pendente'), apr = sugs.filter(s => s.status === 'aprovada');
+    const cor = PAUTA_CFG[tipo].cor || '#0f766e';
+    const linha = s => { const g = GRAV[s.gravidade] || GRAV[2];
+      return `<div style="display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:9px 0;border-top:1px solid #f1f5f9">
+        <div style="flex:1;min-width:0;font-size:13px">${s.tipo === 'noticia' ? pill('Notícia da quinzena', '#1d4ed8', '#dbeafe') : pill(g[0], g[1], g[2])} <b>${esc(s.titulo)}</b>
+          ${s.detalhe ? `<div style="font-size:12px;color:#475569;margin-top:3px">${esc(s.detalhe)}</div>` : ''}
+          ${s.link ? `<div style="font-size:11px;margin-top:3px"><a href="${esc(s.link)}" target="_blank" rel="noopener">${esc(s.fonte || 'fonte')} ↗</a></div>` : ''}</div>
+        <div style="display:flex;gap:6px;flex-shrink:0"><button class="btn btn-p bsm" onclick="PautaAuto.decidir(${s.id},'aprovada',true)">✓ Aprovar</button><button class="btn btn-o bsm" onclick="PautaAuto.decidir(${s.id},'recusada',true)" title="Recusar">✕</button></div></div>`; };
+    box.innerHTML = `<div style="background:#fff;border:1px solid var(--borda);border-left:3px solid ${cor};border-radius:10px;padding:12px 15px;margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
+        <div style="font-size:12px;font-weight:700;color:${cor};letter-spacing:.5px;text-transform:uppercase">Sugestões para a pauta <span style="background:${cor};color:#fff;font-size:10px;padding:1px 7px;border-radius:99px;margin-left:6px">${pend.length}</span>
+          <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)"> · números fora da meta e notícia da quinzena · ${apr.length} já aprovada(s)</span></div>
+        <button class="btn btn-o bsm" onclick="PautaAuto.abrir('${tipo}')">📊 Números e apresentação</button></div>
+      ${pend.length ? pend.map(linha).join('') : `<div style="font-size:12px;color:var(--muted);margin-top:6px">${sugs.length ? 'Tudo decidido.' : 'Ainda sem sugestões para esta reunião (a rotina roda nos dias úteis às 6h).'}</div>`}</div>`;
+  }
+
   async function atualizar(btn) {
     if (btn) { btn.disabled = true; btn.textContent = 'Pedindo…'; }
     try {
@@ -240,5 +273,5 @@
     t.value = ''; r.value = ''; t.focus();
   }
 
-  window.PautaAuto = { abrir, carregar, decidir, atualizar, testarEmail, metas, salvarMeta, voltar: () => { if (S) render(); }, apresentar, ir, fechar, encaminhar, proxima };
+  window.PautaAuto = { abrir, carregar, decidir, sugestoesNaPauta, atualizar, testarEmail, metas, salvarMeta, voltar: () => { if (S) render(); }, apresentar, ir, fechar, encaminhar, proxima };
 })();
