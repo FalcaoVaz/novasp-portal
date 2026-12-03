@@ -110,11 +110,11 @@ exports.handler = async (event) => {
       const lead3 = media3(m => atend(eq, m, 'venda').leads), vis3 = media3(m => atend(eq, m, 'venda').visitas);
       const pos = [...rank].sort((a, b) => b.vgv - a.vgv).findIndex(x => x.e === eq) + 1;
       blocos.push({ titulo: eq.replace('Equipe ', 'Equipe '), itens: [
-        { rotulo: `VGV de ${nomeMes(mA)} até hoje`, valor: R$(nA.vgv), meta: `${R$(esperado)} esperado até hoje (meta ${R$(metaVgv)})`, ritmo: `ritmo para fechar em ${R$(proj)}`, cor: cor(nA.vgv, esperado) },
-        { rotulo: 'Negócios no mês', valor: String(nA.n), nota: `${nomeMes(mP)}: ${nP.n} negócios, ${R$(nP.vgv)} (${pos}º entre ${rank.length} equipes)` },
-        { rotulo: `Captações na área (${corr.length} corretores)`, valor: String(corr.reduce((s, c) => s + capt(c), 0)), meta: `${metaCapt} por corretor no mês`, ritmo: `${abaixoAgora} abaixo do ritmo hoje`, cor: cedo ? '' : abaixoAgora === 0 ? 'verde' : abaixoAgora <= corr.length / 3 ? 'amarelo' : 'vermelho' },
-        { rotulo: 'Leads no mês', valor: String(aA.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
-        { rotulo: 'Visitas no mês', valor: String(aA.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
+        { rotulo: 'VGV', valor: R$(nA.vgv), ant: R$(nP.vgv), meta: `${R$(esperado)} esperado até hoje (meta ${R$(metaVgv)})`, ritmo: `ritmo para fechar em ${R$(proj)}`, cor: cor(nA.vgv, esperado) },
+        { rotulo: 'Negócios', valor: String(nA.n), ant: String(nP.n), nota: `${nomeMes(mP)}: ${pos}º VGV entre ${rank.length} equipes` },
+        { rotulo: `Captações na área (${corr.length} corretores)`, valor: String(corr.reduce((s, c) => s + capt(c), 0)), ant: String(corr.reduce((s, c) => s + captP(c), 0)), meta: `${metaCapt} por corretor no mês`, ritmo: `${abaixoAgora} abaixo do ritmo hoje · ${nomeMes(mP)}: ${abaixoP.length} abaixo da meta`, cor: cedo ? '' : abaixoAgora === 0 ? 'verde' : abaixoAgora <= corr.length / 3 ? 'amarelo' : 'vermelho' },
+        { rotulo: 'Leads', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
+        { rotulo: 'Visitas', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
       ] });
       // sugestões
       if (nP.vgv < metaVgv) sug.push({ chave: `vgv_mes|${eq}|${mP}`, gravidade: nP.vgv < metaVgv / 2 ? 3 : 2, titulo: `${eq} fechou ${nomeMes(mP)} com ${R$(nP.vgv)} de VGV`,
@@ -153,10 +153,10 @@ exports.handler = async (event) => {
       const totA = lin.reduce((s, x) => s + x.a.leads, 0), totP = ant.reduce((s, x) => s + x.leads, 0), visP = ant.reduce((s, x) => s + x.visitas, 0);
       const tot3 = media3(m => de(m, fin).reduce((s, x) => s + x.leads, 0)), convMedia = totP ? visP / totP : 0;
       blocos.push({ titulo: `Leads de ${FIN[fin]} por canal`, itens: [
-        { rotulo: `Total de ${nomeMes(mA)} até hoje`, valor: String(totA), ritmo: `ritmo ${Math.round(totA / fracMes)} · média 3 meses ${Math.round(tot3)}`, nota: `${nomeMes(mP)}: ${totP} leads, ${visP} visitas (${(convMedia * 100).toFixed(1)}%)`,
+        { rotulo: 'Total de leads', valor: String(totA), ant: String(totP), ritmo: `ritmo ${Math.round(totA / fracMes)} · média 3 meses ${Math.round(tot3)}`, nota: `${nomeMes(mP)}: ${visP} visitas (${(convMedia * 100).toFixed(1)}% dos leads)`,
           cor: !cedo && tot3 && totA / fracMes < tot3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
-        ...lin.slice(0, 7).map(x => ({ rotulo: x.c, valor: `${x.a.leads} leads`, ritmo: `ritmo ${Math.round(x.ritmo)} · média ${Math.round(x.m3)}`,
-          nota: `${nomeMes(mP)}: ${x.p.leads} leads → ${x.p.visitas} visitas (${(x.conv * 100).toFixed(1)}%)`, cor: !cedo && x.m3 >= 30 && x.ritmo < x.m3 * (1 - QUEDA / 100) ? 'vermelho' : '' }))] });
+        ...lin.slice(0, 7).map(x => ({ rotulo: x.c, valor: `${x.a.leads} leads`, ant: `${x.p.leads} leads`, ritmo: `ritmo ${Math.round(x.ritmo)} · média ${Math.round(x.m3)}`,
+          nota: `${nomeMes(mP)}: ${x.p.visitas} visitas (${(x.conv * 100).toFixed(1)}%)`, cor: !cedo && x.m3 >= 30 && x.ritmo < x.m3 * (1 - QUEDA / 100) ? 'vermelho' : '' }))] });
       // sugestões
       if (tot3 && totP < tot3 * (1 - QUEDA / 100)) sug.push({ chave: `mkt_total|${fin}|${mP}`, gravidade: 2, titulo: `Leads de ${FIN[fin]} em ${nomeMes(mP)}: ${totP} (${pct((totP / tot3 - 1) * 100)} contra a média de 3 meses)`, detalhe: `Média dos 3 meses anteriores: ${Math.round(tot3)}.`, dados: { valor: totP, meta: tot3, pior: 'menor' } });
       for (const x of lin) {
@@ -218,15 +218,19 @@ exports.handler = async (event) => {
 
   async function locacao() {
     const blocos = [], sug = [];
-    const ini = mA + '-01';
-    const [novos, saidas, cob, venc, reaj, ultRet] = await Promise.all([
-      todas(`imoview_contratos?select=codigo&data_inicio=gte.${ini}`),
-      todas(`imoview_contratos?select=codigo,data_rescisao,data_aviso_desocupacao&or=(data_rescisao.gte.${ini},data_aviso_desocupacao.gte.${ini})`),
+    const ini = mA + '-01', iniP = mP + '-01';
+    const [novos2, saidas2, cob, venc, reaj, ultRet] = await Promise.all([
+      todas(`imoview_contratos?select=codigo,data_inicio&data_inicio=gte.${iniP}`),
+      todas(`imoview_contratos?select=codigo,data_rescisao,data_aviso_desocupacao&or=(data_rescisao.gte.${iniP},data_aviso_desocupacao.gte.${iniP})`),
       todas('cobranca_aberto?select=contrato,vencimento,valor,tipo_auto'),
       todas(`fin_contratos?select=codigo,data_fim&data_fim=gte.${iso(hoje)}&data_fim=lte.${iso(addD(hoje, meta('locacao', 'renovacao_antecedencia') || 60))}`),
       todas("fin_alertas?select=contrato&tipo=eq.reajuste_vencido"),
       todas(`pauta_retratos?select=data_reuniao,dados&reuniao=eq.PAUTA_LOCACAO&order=data_reuniao.desc&limit=2`).catch(() => []),
     ]);
+    // mês atual × mês anterior (03/12/2026: o Rodrigo quer os dois lado a lado)
+    const novos = novos2.filter(c => String(c.data_inicio) >= ini), novosP = novos2.filter(c => String(c.data_inicio) < ini);
+    const noMes = (c, de, ate) => [c.data_rescisao, c.data_aviso_desocupacao].some(d => d && String(d) >= de && (!ate || String(d) < ate));
+    const saidas = saidas2.filter(c => noMes(c, ini)), saidasP = saidas2.filter(c => !noMes(c, ini) && noMes(c, iniP, ini));
     const totCob = cob.reduce((s, c) => s + Number(c.valor || 0), 0), ctrCob = new Set(cob.map(c => c.contrato)).size;
     const parada = meta('locacao', 'cobranca_parada_dias') || 30;
     const velhas = cob.filter(c => c.vencimento && dias(c.vencimento, iso(hoje)) > parada);
@@ -234,19 +238,19 @@ exports.handler = async (event) => {
     const ant = (ultRet || []).find(r => r.data_reuniao < iso(segunda(hoje)));
     const totAnt = ant && ant.dados && ant.dados.numeros ? ant.dados.numeros.inadimplencia : null;
     const itens = [
-      { rotulo: 'Contratos novos no mês', valor: String(novos.length) },
-      { rotulo: 'Rescisões e avisos de saída no mês', valor: String(saidas.length), cor: saidas.length > novos.length ? 'vermelho' : 'verde', nota: `saldo da carteira: ${novos.length - saidas.length >= 0 ? '+' : ''}${novos.length - saidas.length}` },
+      { rotulo: 'Contratos novos', valor: String(novos.length), ant: String(novosP.length) },
+      { rotulo: 'Rescisões e avisos de saída', valor: String(saidas.length), ant: String(saidasP.length), cor: saidas.length > novos.length ? 'vermelho' : 'verde', nota: `saldo da carteira: ${novos.length - saidas.length >= 0 ? '+' : ''}${novos.length - saidas.length}` },
       { rotulo: 'Inadimplência em aberto', valor: R$(totCob), nota: `${ctrCob} contratos` + (totAnt != null ? ` · semana passada ${R$(totAnt)} (${pct((totCob / (totAnt || 1) - 1) * 100)})` : ''), cor: totAnt != null && totCob > totAnt * 1.1 ? 'vermelho' : '' },
       { rotulo: `Cobranças vencidas há mais de ${parada} dias`, valor: String(ctrVelhas) + ' contratos', cor: ctrVelhas ? 'amarelo' : 'verde' },
       { rotulo: `Contratos vencendo em até ${meta('locacao', 'renovacao_antecedencia') || 60} dias`, valor: String(venc.length), cor: venc.length ? 'amarelo' : '' },
       { rotulo: 'Reajustes com data vencida', valor: String(new Set(reaj.map(x => x.contrato)).size), cor: reaj.length ? 'vermelho' : 'verde' },
     ];
     if (INT) {
-      const aA = atend('Equipe Locação', mA, 'locacao'), n = negs('Equipe Locação', mA, 'locacao');
+      const aA = atend('Equipe Locação', mA, 'locacao'), n = negs('Equipe Locação', mA, 'locacao'), aP = atend('Equipe Locação', mP, 'locacao'), nP = negs('Equipe Locação', mP, 'locacao');
       const lead3 = media3(m => atend('Equipe Locação', m, 'locacao').leads), vis3 = media3(m => atend('Equipe Locação', m, 'locacao').visitas);
-      itens.unshift({ rotulo: 'Leads de locação no mês', valor: String(aA.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}` },
-        { rotulo: 'Visitas de locação no mês', valor: String(aA.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}` },
-        { rotulo: 'Propostas / fechamentos no mês', valor: `${aA.propostas} / ${n.n}` });
+      itens.unshift({ rotulo: 'Leads de locação', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}` },
+        { rotulo: 'Visitas de locação', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}` },
+        { rotulo: 'Propostas / fechamentos', valor: `${aA.propostas} / ${n.n}`, ant: `${aP.propostas} / ${nP.n}` });
       if (hoje.getUTCDate() >= 8 && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_leads|${mA}`, gravidade: 2, titulo: `Leads de locação ${pct((aA.leads / fracMes / lead3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.leads} até hoje (ritmo ${Math.round(aA.leads / fracMes)}) × média ${Math.round(lead3)}/mês.`, dados: { valor: aA.leads / fracMes, meta: lead3, pior: 'menor' } });
       if (hoje.getUTCDate() >= 8 && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_visitas|${mA}`, gravidade: 2, titulo: `Visitas de locação ${pct((aA.visitas / fracMes / vis3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.visitas} até hoje × média ${Math.round(vis3)}/mês.`, dados: { valor: aA.visitas / fracMes, meta: vis3, pior: 'menor' } });
     }
@@ -277,11 +281,12 @@ exports.handler = async (event) => {
     const vencidos = abertos.filter(z => z.vencimento < iso(hoje)), proximos = abertos.filter(z => z.vencimento >= iso(hoje) && dias(iso(hoje), z.vencimento) <= alerta);
     const doMes = prazos.filter(z => z.vencimento && z.vencimento.slice(0, 7) === mA);
     const cumpridos = doMes.filter(z => z.concluido).length;
+    const doMesP = prazos.filter(z => z.vencimento && z.vencimento.slice(0, 7) === mP), cumpridosP = doMesP.filter(z => z.concluido).length;
     const velhos = chamados.filter(c => c.criado_em && dias(c.criado_em, iso(hoje)) > 15);
     const blocos = [{ titulo: 'Jurídico', itens: [
       { rotulo: 'Processos ativos', valor: String(proc.length) },
       { rotulo: `Parados há mais de ${lim} dias`, valor: String(parados.length), cor: parados.length ? 'amarelo' : 'verde' },
-      { rotulo: `Prazos de ${nomeMes(mA)}`, valor: `${cumpridos} de ${doMes.length} cumpridos` },
+      { rotulo: 'Prazos do mês', valor: `${cumpridos} de ${doMes.length} cumpridos`, ant: `${cumpridosP} de ${doMesP.length} cumpridos` },
       { rotulo: 'Prazos vencidos (em aberto)', valor: String(vencidos.length), cor: vencidos.length ? 'vermelho' : 'verde' },
       { rotulo: `Prazos nos próximos ${alerta} dias`, valor: String(proximos.length), cor: proximos.length ? 'amarelo' : '' },
       { rotulo: 'Chamados abertos há mais de 15 dias', valor: String(velhos.length), cor: velhos.length ? 'amarelo' : 'verde' },
@@ -314,21 +319,22 @@ exports.handler = async (event) => {
     const velhos = abertos.filter(c => criado(c) && dias(criado(c), iso(hoje)) > lim);
     const custo = m => cham.filter(c => String(c.data || '').slice(0, 7) === m).reduce((s, c) => s + Number(c.valor || 0), 0);
     const custo3 = media3(custo), custoA = custo(mA);
-    const abertosMes = cham.filter(c => String(c.data || '').slice(0, 7) === mA).length;
+    const abertosMes = cham.filter(c => String(c.data || '').slice(0, 7) === mA).length, abertosMesP = cham.filter(c => String(c.data || '').slice(0, 7) === mP).length;
     // entrega de chaves: mesma regra de prazos do portal (chaves-resumo.js), simplificada: etapa atual parada além do prazo
     const ETAPAS = [['data_agendada', 'data_cadastro', 3], ['data_entrega', 'data_agendada', 1], ['data_vistoria_agendada', 'data_entrega', 1], ['data_vistoria', 'data_vistoria_agendada', 1], ['data_liberacao', 'data_vistoria', 20]];
     const atrasChaves = chaves.filter(p => { const et = ETAPAS.find(e => !p[e[0]]); if (!et || !p[et[1]]) return false; return dias(p[et[1]], iso(hoje)) > et[2]; });
-    const entreguesMes = chaves.filter(p => String(p.data_entrega || '').slice(0, 7) === mA).length;
+    const entreguesMes = chaves.filter(p => String(p.data_entrega || '').slice(0, 7) === mA).length, entreguesMesP = chaves.filter(p => String(p.data_entrega || '').slice(0, 7) === mP).length;
     const blocos = [{ titulo: 'Manutenção', itens: [
-      { rotulo: 'Chamados abertos', valor: String(abertos.length), nota: `${abertosMes} abertos em ${nomeMes(mA)}` },
+      { rotulo: 'Chamados em aberto hoje', valor: String(abertos.length) },
+      { rotulo: 'Chamados novos', valor: String(abertosMes), ant: String(abertosMesP) },
       { rotulo: `Sem primeira resposta em ${h1} h`, valor: String(semResp.length), cor: semResp.length ? 'vermelho' : 'verde' },
       { rotulo: `Sem responsabilidade definida em ${h2} h`, valor: String(semResponsab.length), cor: semResponsab.length ? 'amarelo' : 'verde' },
       { rotulo: `Abertos há mais de ${lim} dias`, valor: String(velhos.length), cor: velhos.length ? 'amarelo' : 'verde' },
-      { rotulo: `Custo de ${nomeMes(mA)} até hoje`, valor: R$(custoA), ritmo: `ritmo ${R$(custoA / fracMes)} · média 3 meses ${R$(custo3)}`, cor: !cedo && custo3 && custoA / fracMes > custo3 * (1 + QUEDA / 100) ? 'vermelho' : '' },
+      { rotulo: 'Custo de manutenção', valor: R$(custoA), ant: R$(custo(mP)), ritmo: `ritmo ${R$(custoA / fracMes)} · média 3 meses ${R$(custo3)}`, cor: !cedo && custo3 && custoA / fracMes > custo3 * (1 + QUEDA / 100) ? 'vermelho' : '' },
     ] }, { titulo: 'Entrega de chaves', itens: [
       { rotulo: 'Em andamento', valor: String(chaves.filter(p => !p.data_devolucao && !p.data_debitos).length) },
       { rotulo: 'Com etapa atrasada', valor: String(atrasChaves.length), cor: atrasChaves.length ? 'vermelho' : 'verde' },
-      { rotulo: `Entregas em ${nomeMes(mA)}`, valor: String(entreguesMes) },
+      { rotulo: 'Entregas de chaves', valor: String(entreguesMes), ant: String(entreguesMesP) },
     ] }, { titulo: 'Financeiro', itens: [
       { rotulo: 'Pendências altas na Conferência', valor: String(altas.length), cor: altas.length ? 'vermelho' : 'verde' },
     ] }];
@@ -405,7 +411,7 @@ Responda SOMENTE com um objeto JSON, sem texto antes ou depois, neste formato:
       }
       await rest('pauta_retratos?on_conflict=reuniao,data_reuniao', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
         body: JSON.stringify({ reuniao: cfg.aba, data_reuniao: semana, gerado_em: new Date().toISOString(),
-          dados: { titulo: cfg.titulo, dia: iso(dia), mes: mA, fracao_mes: Math.round(fracMes * 100), blocos: out.blocos, numeros: out.numeros || {} } }) });
+          dados: { titulo: cfg.titulo, dia: iso(dia), mes: mA, mes_ant: mP, ate: iso(addD(hoje, -1)), fracao_mes: Math.round(fracMes * 100), blocos: out.blocos, numeros: out.numeros || {} } }) });
       // recusadas nos últimos 60 dias: não voltam se o número não piorou
       const recus = await todas(`pauta_sugestoes?select=chave,dados&reuniao=eq.${cfg.aba}&status=eq.recusada&criado_em=gte.${iso(addD(hoje, -60))}`);
       const piorou = (s, r) => { const a = Number((s.dados || {}).valor), b = Number((r.dados || {}).valor); if (!Number.isFinite(a) || !Number.isFinite(b)) return false; return (s.dados.pior === 'menor') ? a < b : a > b; };

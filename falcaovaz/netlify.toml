@@ -57,6 +57,4 @@
 [functions."pauta-gerar"]
   schedule = "0 9 * * 1-5"
 
-# E-mail da pauta (02/12/2026): lembrete na manhã da reunião, dias úteis 7h30 de SP (10h30 UTC); só com PAUTA_EMAIL_ATIVO=1
-[functions."pauta-email"]
-  schedule = "30 10 * * 1-5"
+# E-mail da pauta: desde 03/12/2026 sai quando o Rodrigo fecha a apresentação (pauta-email-teste.js modo participantes); sem agendamento

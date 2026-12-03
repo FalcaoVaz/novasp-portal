@@ -70,11 +70,16 @@
   }
 
   // ── tela Preparar ──
-  function cardKpi(it) {
+  const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const nomeMes = k => k ? MESES[+String(k).slice(5, 7) - 1] + '/' + String(k).slice(2, 4) : '';
+  // legenda das colunas: mês atual (até ontem) × mês anterior fechado — 03/12/2026
+  const legendaMeses = R => R && R.mes_ant ? `${nomeMes(R.mes)}${R.ate ? ' até ' + br(R.ate).slice(0, 5) : ''} × ${nomeMes(R.mes_ant)}` : '';
+  function cardKpi(it, R) {
     const c = CORES[it.cor];
     return `<div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;background:#fff;${c ? `border-left:4px solid ${c[0]}` : ''}">
       <div style="font-size:12px;color:#64748b">${esc(it.rotulo)}</div>
-      <div style="font-size:20px;font-weight:700;color:${c ? c[0] : '#0f172a'}">${esc(it.valor)}</div>
+      <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><div style="font-size:20px;font-weight:700;color:${c ? c[0] : '#0f172a'}">${esc(it.valor)}${it.ant != null && R ? ` <span style="font-size:11px;font-weight:400;color:#94a3b8">${esc(nomeMes(R.mes))}</span>` : ''}</div>
+      ${it.ant != null && R ? `<div style="font-size:15px;font-weight:600;color:#475569">${esc(it.ant)} <span style="font-size:11px;font-weight:400;color:#94a3b8">${esc(nomeMes(R.mes_ant))}</span></div>` : ''}</div>
       ${it.meta ? `<div style="font-size:11px;color:#64748b">${esc(it.meta)}</div>` : ''}${it.ritmo ? `<div style="font-size:11px;color:#475569">${esc(it.ritmo)}</div>` : ''}${it.nota ? `<div style="font-size:11px;color:#64748b">${esc(it.nota)}</div>` : ''}</div>`;
   }
   function render() {
@@ -92,11 +97,11 @@
         <div class="pst">${diaSemana(S.dia)}, ${br(S.dia)}${S.cfg.hora ? ' · ' + S.cfg.hora : ''} · ${esc(part)}</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-o" onclick="goTo('pauta-${S.tipo}')">← Pauta</button>
-        ${adm ? `<button class="btn btn-o" onclick="PautaAuto.atualizar(this)">⟳ Atualizar números</button><button class="btn btn-o" onclick="PautaAuto.testarEmail(this)" title="Manda o e-mail da manhã desta reunião só para você">✉ Testar e-mail</button><button class="btn btn-o" onclick="PautaAuto.metas()">Metas</button>` : ''}
+        ${adm ? `<button class="btn btn-o" onclick="PautaAuto.atualizar(this)">⟳ Atualizar números</button><button class="btn btn-o" onclick="PautaAuto.testarEmail(this)" title="Manda o resumo desta reunião só para você. Para os participantes, ele sai sozinho quando você fecha a apresentação no dia da reunião">✉ Testar e-mail</button><button class="btn btn-o" onclick="PautaAuto.metas()">Metas</button>` : ''}
         <button class="btn btn-p" onclick="PautaAuto.apresentar()">▶ Apresentar</button></div></div>
-      <div style="font-size:12px;color:#64748b;margin:-6px 0 12px">${S.retrato ? `Números de ${new Date(S.retrato.gerado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${R.fracao_mes}% do mês (dias úteis)` : 'Ainda sem números para esta reunião — a rotina roda nos dias úteis às 6h' + (adm ? ' (ou clique em ⟳ Atualizar números)' : '') + '.'}</div>
+      <div style="font-size:12px;color:#64748b;margin:-6px 0 12px">${S.retrato ? `Números de ${new Date(S.retrato.gerado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${R.fracao_mes}% do mês (dias úteis)${R.mes_ant ? ' · ' + legendaMeses(R) : ''}` : 'Ainda sem números para esta reunião — a rotina roda nos dias úteis às 6h' + (adm ? ' (ou clique em ⟳ Atualizar números)' : '') + '.'}</div>
       ${R ? R.blocos.map(b => `<div style="font-weight:700;margin:10px 0 6px">${esc(b.titulo)}</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">${b.itens.map(cardKpi).join('')}</div>`).join('') : ''}
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">${b.itens.map(it => cardKpi(it, R)).join('')}</div>`).join('') : ''}
       ${adm ? `<div style="font-weight:700;margin:18px 0 6px">Sugestões para a pauta <span style="font-weight:400;color:#64748b">(${pend.length} para decidir)</span></div>
         ${pend.length ? pend.map(s => sug(s, `<button class="btn btn-p bsm" onclick="PautaAuto.decidir(${s.id},'aprovada')">✓ Aprovar</button><button class="btn btn-o bsm" onclick="PautaAuto.decidir(${s.id},'recusada')">✕</button>`)).join('') : '<div style="font-size:13px;color:#64748b">Nenhuma sugestão nova.</div>'}` : ''}
       <div style="font-weight:700;margin:18px 0 6px">Na apresentação <span style="font-weight:400;color:#64748b">(${apr.length} aprovada(s))</span></div>
@@ -170,13 +175,13 @@
     if (btn) { btn.disabled = false; btn.textContent = '⟳ Atualizar números'; }
   }
 
-  // e-mail da manhã (o automático sai às 7h30 do dia da reunião, com PAUTA_EMAIL_ATIVO=1); aqui vai só para quem clicou
+  // resumo da reunião: aqui vai só para quem clicou; para os participantes sai ao fechar a apresentação (enviarResumo)
   async function testarEmail(btn) {
     if (!S) return; if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
     try {
       const r = await fetch(EMAIL_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify({ reuniao: S.tipo }) });
       const j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.erro || r.status);
-      toast(`E-mail de teste enviado para ${j.para}. No dia, vai para ${j.participantes} participante(s)` + (j.sem_email && j.sem_email.length ? ` (sem e-mail: ${j.sem_email.join(', ')})` : '') + '.', 'ok');
+      toast(`E-mail de teste enviado para ${j.para}. Ao fechar a apresentação no dia da reunião, vai para ${j.participantes} participante(s)` + (j.sem_email && j.sem_email.length ? ` (sem e-mail: ${j.sem_email.join(', ')})` : '') + '.', 'ok');
     } catch (e) { toast('Não enviou: ' + e.message, 'err'); }
     if (btn) { btn.disabled = false; btn.textContent = '✉ Testar e-mail'; }
   }
@@ -208,9 +213,10 @@
     const part = (PAUTA_PARTICIPANTES[S.tipo] || []).join(' · ');
     L.push(`<div class="pa-capa"><div class="pa-marca">Nova São Paulo</div><h1>${esc(R ? R.titulo : (S.cfg.lb || ''))}</h1>
       <div class="pa-sub">${diaSemana(S.dia)}, ${br(S.dia)}</div><div class="pa-part">${esc(part)}</div></div>`);
-    if (R) R.blocos.forEach(b => L.push(`<h2>Retrato do mês · ${esc(b.titulo)}</h2><div class="pa-sub2">${R.fracao_mes}% do mês percorrido (dias úteis)</div>
+    if (R) R.blocos.forEach(b => L.push(`<h2>Retrato do mês · ${esc(b.titulo)}</h2><div class="pa-sub2">${R.fracao_mes}% do mês percorrido (dias úteis)${R.mes_ant ? ' · ' + esc(legendaMeses(R)) : ''}</div>
       <div class="pa-grid">${b.itens.map(it => { const c = CORES[it.cor]; return `<div class="pa-kpi" style="${c ? `border-color:${c[0]}` : ''}"><div class="pa-kl">${esc(it.rotulo)}</div>
-        <div class="pa-kv" style="${c ? `color:${c[0] === '#047857' ? '#34d399' : c[0] === '#b45309' ? '#fbbf24' : '#f87171'}` : ''}">${esc(it.valor)}</div>${it.meta ? `<div class="pa-km">${esc(it.meta)}</div>` : ''}${it.ritmo ? `<div class="pa-km">${esc(it.ritmo)}</div>` : ''}${it.nota ? `<div class="pa-km">${esc(it.nota)}</div>` : ''}</div>`; }).join('')}</div>`));
+        <div style="display:flex;align-items:baseline;gap:16px;flex-wrap:wrap"><div class="pa-kv" style="${c ? `color:${c[0] === '#047857' ? '#34d399' : c[0] === '#b45309' ? '#fbbf24' : '#f87171'}` : ''}">${esc(it.valor)}${it.ant != null ? ` <span class="pa-km">${esc(nomeMes(R.mes))}</span>` : ''}</div>
+        ${it.ant != null ? `<div class="pa-ka">${esc(it.ant)} <span class="pa-km">${esc(nomeMes(R.mes_ant))}</span></div>` : ''}</div>${it.meta ? `<div class="pa-km">${esc(it.meta)}</div>` : ''}${it.ritmo ? `<div class="pa-km">${esc(it.ritmo)}</div>` : ''}${it.nota ? `<div class="pa-km">${esc(it.nota)}</div>` : ''}</div>`; }).join('')}</div>`));
     apr.filter(s => s.tipo === 'dado').forEach(s => {
       const d = s.dados || {}, serie = Array.isArray(d.serie) ? d.serie : null, lista = Array.isArray(d.lista) ? d.lista : null;
       const mx = serie ? Math.max(1, ...serie.map(x => x.v), d.meta || 0) : 1;
@@ -221,14 +227,15 @@
     for (let i = 0; i < Math.max(1, S.itens.length); i += 7) L.push(`<h2>Pauta</h2>${S.itens.length ? `<ol class="pa-itens" start="${i + 1}">${S.itens.slice(i, i + 7).map(x => `<li>${esc(x.item)}${x.responsavel ? ` <span>— ${esc(x.responsavel)}</span>` : ''}</li>`).join('')}</ol>` : '<p class="pa-det">Sem itens em aberto.</p>'}`);
     apr.filter(s => s.tipo === 'noticia').forEach(s => L.push(`<div class="pa-tag">Notícia da quinzena</div><h2>${esc(s.titulo)}</h2><p class="pa-det">${esc(s.detalhe)}</p>
       ${s.link ? `<div class="pa-fonte"><a href="${esc(s.link)}" target="_blank" rel="noopener">${esc(s.fonte || 'fonte')} ↗</a></div>` : ''}`));
-    L.push(`<h2>Encaminhamentos</h2><p class="pa-det">O que ficou decidido entra na pauta da próxima reunião.</p>
+    L.push(`<h2>Encaminhamentos</h2><p class="pa-det">O que ficou decidido entra na pauta da próxima reunião.${ehAdmin() ? ' Ao sair da apresentação, o resumo vai por e-mail para os participantes.' : ''}</p>
       <div class="pa-enc"><input id="pa-enc-txt" placeholder="Encaminhamento" onkeydown="event.stopPropagation()"><select id="pa-enc-resp" onkeydown="event.stopPropagation()"><option value="">Responsável</option>${(PAUTA_PARTICIPANTES[S.tipo] || []).map(n => `<option>${esc(n)}</option>`).join('')}</select>
       <button onclick="PautaAuto.encaminhar()">Adicionar</button></div><ul class="pa-encl" id="pa-encl"></ul>`);
     return L;
   }
+  let _abertoEm = 0, _viuFim = false;
   function apresentar() {
     if (!S) return;
-    _sl = slides(); _i = 0;
+    _sl = slides(); _i = 0; _abertoEm = Date.now(); _viuFim = _sl.length <= 1;
     let o = document.getElementById('pa-show');
     if (!o) {
       o = document.createElement('div'); o.id = 'pa-show';
@@ -240,7 +247,7 @@
         #pa-show .pa-sub2{color:#94a3b8;margin-bottom:16px} #pa-show .pa-tag{display:inline-block;align-self:flex-start;padding:3px 10px;border-radius:99px;background:#134e4a;color:#5eead4;font-size:13px;margin-bottom:10px}
         #pa-show .pa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
         #pa-show .pa-kpi{border:1px solid #334155;border-left:5px solid #334155;border-radius:12px;padding:14px 16px;background:rgba(15,23,42,.6)}
-        #pa-show .pa-kl{color:#94a3b8;font-size:14px} #pa-show .pa-kv{font-size:clamp(22px,2.6vw,36px);font-weight:700;color:#fff} #pa-show .pa-km{color:#94a3b8;font-size:13px}
+        #pa-show .pa-kl{color:#94a3b8;font-size:14px} #pa-show .pa-kv{font-size:clamp(22px,2.6vw,36px);font-weight:700;color:#fff} #pa-show .pa-km{color:#94a3b8;font-size:13px;font-weight:400} #pa-show .pa-ka{font-size:clamp(17px,1.8vw,24px);font-weight:600;color:#cbd5e1}
         #pa-show .pa-det{font-size:clamp(16px,1.6vw,22px);color:#cbd5e1;max-width:70ch}
         #pa-show .pa-barras{position:relative;display:flex;gap:28px;align-items:flex-end;height:38vh;margin-top:24px;border-bottom:1px solid #334155;max-width:720px}
         #pa-show .pa-b{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center} #pa-show .pa-bv{width:70%;background:linear-gradient(#34d399,#0f766e);border-radius:6px 6px 0 0}
@@ -261,8 +268,30 @@
   }
   function teclas(e) { const o = document.getElementById('pa-show'); if (!o || o.style.display === 'none') return; if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); ir(1); } else if (e.key === 'ArrowLeft') ir(-1); else if (e.key === 'Escape') fechar(); }
   function mostrar() { document.getElementById('pa-corpo').innerHTML = _sl[_i]; document.getElementById('pa-cont').textContent = `${_i + 1} / ${_sl.length}`; }
-  function ir(n) { _i = Math.max(0, Math.min(_sl.length - 1, _i + n)); mostrar(); }
-  function fechar() { const o = document.getElementById('pa-show'); if (o) o.style.display = 'none'; try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* */ } carregar(); }
+  function ir(n) { _i = Math.max(0, Math.min(_sl.length - 1, _i + n)); if (_i === _sl.length - 1) _viuFim = true; mostrar(); }
+  function fechar() {
+    const o = document.getElementById('pa-show'); if (!o || o.style.display === 'none') return;
+    o.style.display = 'none'; try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* */ }
+    enviarResumo(); carregar();
+  }
+  // 03/12/2026 (Rodrigo): o e-mail aos participantes sai quando ele FECHA a apresentação — só admin, só no dia da reunião, depois
+  // do horário de início, e só se a apresentação chegou ao último slide ou ficou aberta 10 min (abrir para conferir antes não envia).
+  // A função manda uma vez por reunião (pauta_envios).
+  async function enviarResumo() {
+    if (!S || !ehAdmin()) return;
+    const agora = new Date(), hojeIso = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
+    if (S.dia !== hojeIso) return;
+    const [hh, mm] = String(S.cfg.hora || '00:00').split(':').map(Number);
+    if (agora.getHours() * 60 + agora.getMinutes() < hh * 60 + (mm || 0)) return;
+    if (!_viuFim && Date.now() - _abertoEm < 10 * 60e3) return;
+    try {
+      const r = await fetch(EMAIL_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify({ reuniao: S.tipo, modo: 'participantes' }) });
+      const j = await r.json().catch(() => ({}));
+      if (j.ja_enviado) return;
+      if (!r.ok || !j.ok) throw new Error(j.erro || j.pulado || r.status);
+      toast(`Resumo da reunião enviado por e-mail a ${j.enviados} participante(s)` + (j.encaminhamentos ? `, com ${j.encaminhamentos} encaminhamento(s)` : '') + (j.sem_email && j.sem_email.length ? ` (sem e-mail no cadastro: ${j.sem_email.join(', ')})` : '') + '.', 'ok');
+    } catch (e) { toast('O resumo da reunião não foi enviado: ' + e.message, 'err'); }
+  }
   async function encaminhar() {
     const t = document.getElementById('pa-enc-txt'), r = document.getElementById('pa-enc-resp'); const txt = (t.value || '').trim(); if (!txt) return;
     // vai para a semana da PRÓXIMA ocorrência depois desta reunião
