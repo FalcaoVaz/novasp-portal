@@ -1005,6 +1005,23 @@
           <td style="font-size:12px">${esc(r.enviado_por)}<br><small style="color:#64748b">${new Date(r.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</small></td></tr>`).join('')
         : '<tr><td colspan="6"><div class="empty"><div class="ei">🏦</div><p>Nenhum retorno ainda.</p></div></td></tr>'}</tbody></table></div>`;
   }
+  // 03/12/2026: quando a leitura não confere, explicar em português o motivo, que é proteção (não bug) e o que fazer
+  function retTravou(nome, erro, tecnico) {
+    const e = String(erro || ''); let motivo, acao;
+    if (tecnico) { motivo = 'deu um erro ao ler o arquivo (' + e + ')'; acao = 'Tente subir de novo. Se repetir, mande este arquivo para o Rodrigo.'; }
+    else if (/^li \d+ linhas/.test(e)) { const m = e.match(/li (\d+) linhas, (?:o relatório|a planilha) diz (\d+)/) || [];
+      motivo = `o relatório tem ${m[2] || '?'} linhas e o portal só conseguiu ler ${m[1] || '?'}`; acao = 'O arquivo está certo — o leitor do portal precisa de ajuste para este formato. Mande este arquivo para o Rodrigo.'; }
+    else if (/somas? não batem|soma das linhas/.test(e)) { motivo = e; acao = 'O leitor do portal precisa de ajuste para este arquivo. Mande este arquivo para o Rodrigo.'; }
+    else if (/não achei o número|não achei a linha de totais|não achei as linhas/.test(e)) { motivo = e; acao = 'Confira se o relatório foi exportado inteiro (todas as páginas, com a linha de totais no fim). Se estiver inteiro, mande para o Rodrigo.'; }
+    else if (/não reconheci/.test(e)) { motivo = 'este arquivo não é um dos relatórios que o portal lê'; acao = 'Suba o PDF "Retorno de cobrança" (boletos) ou a planilha "Pagamentos PP" (repasses) do Guess.'; }
+    else if (/faltam colunas/.test(e)) { motivo = 'a planilha veio sem algumas colunas (' + e.replace(/^faltam colunas: /, '') + ')'; acao = 'Exporte de novo a planilha "Pagamentos PP" do Guess com todas as colunas.'; }
+    else { motivo = e; acao = 'Se não souber o que fazer, mande este arquivo para o Rodrigo.'; }
+    return `<div style="border:1px solid #fecaca;background:#fef2f2;border-radius:8px;padding:10px 12px;margin:6px 0;color:#7f1d1d">
+      ❌ <b>${esc(nome)}</b> — <b>não foi gravado</b> (proteção do portal, não é falha)<br>
+      <span style="color:#334155"><b>Motivo:</b> ${esc(motivo)}.<br>
+      <b>Por que travou:</b> o portal só grava quando a leitura bate 100% com os totais do relatório — assim nunca dá baixa errada no Imoview. Nada foi lançado.<br>
+      <b>O que fazer:</b> ${esc(acao)} Os outros arquivos podem continuar sendo subidos normalmente.</span></div>`;
+  }
   async function retSubir(files) {
     files = [...(files || [])].filter(f => /\.(pdf|xlsx?)$/i.test(f.name) || f.type === 'application/pdf'); if (!files.length) return;
     const msg = [], put = () => { const m = document.getElementById('fin-ret-msg'); if (m) m.innerHTML = msg.join('<br>'); };
@@ -1013,7 +1030,7 @@
       msg.push(`⏳ ${esc(f.name)}: lendo…`); put(); const k = msg.length - 1;
       try {
         const buf = await f.arrayBuffer(), r = /\.xlsx?$/i.test(f.name) ? await RetPP.ler(buf) : await RetPDF.ler(buf), erro = r.erro || RetPDF.conferir(r);
-        if (erro) { msg[k] = `❌ <b>${esc(f.name)}</b>: ${esc(erro)}. Nada foi gravado.`; put(); continue; }
+        if (erro) { msg[k] = retTravou(f.name, erro); put(); continue; }
         const ja = _rets.find(x => x.tipo === r.tipo && x.numero === r.numero);
         if (ja) { msg[k] = `ℹ️ <b>${esc(f.name)}</b>: este relatório já tinha subido (${esc(ja.enviado_por)}, ${new Date(ja.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}). <a href="#" onclick="Financeiro.retAbrir(${ja.id});return false">Abrir</a>`; put(); ultimo = ja.id; continue; }
         const resp = await db._fetch(SBU + '/rest/v1/fin_retornos?select=id', { method: 'POST', headers: { Prefer: 'return=representation' },
@@ -1023,7 +1040,7 @@
         ultimo = b[0].id; _rets.unshift({ id: ultimo, tipo: r.tipo, numero: r.numero, data: r.data, arquivo: f.name, enviado_por: quem(), enviado_em: new Date().toISOString(), total: r.total });
         msg[k] = `✅ <b>${esc(f.name)}</b>: ${esc(nomeRet(r))} de ${br(r.data)} — ${r.linhas.length} linhas, ${R$(r.total.pago)} pagos (conferido com o total do relatório). <a href="#" onclick="Financeiro.retAbrir(${ultimo});return false">Abrir</a>`;
         put();
-      } catch (e) { msg[k] = `❌ <b>${esc(f.name)}</b>: ${esc(e.message)}. Nada foi gravado.`; put(); }
+      } catch (e) { msg[k] = retTravou(f.name, e.message, true); put(); }
     }
     renderRetornos(msg.join('<br>'));
     if (files.length === 1 && ultimo) retAbrir(ultimo);
