@@ -884,9 +884,11 @@
         const P = its.filter(x => x.p === p), h = P.find(x => x.s.trim() === 'Locatário'); if (!h) continue;
         const tot = P.find(x => x.x < 45 && x.y < h.y && /^\d+$/.test(x.s.trim())), inc = P.find(x => /^INCONSIST/.test(x.s));
         if (tot) { const tl = P.filter(x => Math.abs(x.y - tot.y) < 2); out.total = { linhas: +tot.s.trim(), valor: num((tl.find(x => x.x > 440 && x.x < 528) || {}).s), pago: num((tl.find(x => x.x >= 570 && x.x < 650) || {}).s) }; }
-        linhas(P, x => x.x < 100 && x.y < h.y - 2 && /^(\d{8}-\d|S\/IDENTIF\.?)$/.test(x.s.trim()), h.y - 2, Math.max(tot ? tot.y + 2 : -1, inc ? inc.y : -1)).forEach(r => {
+        // 03/12/2026: boletos emitidos pelo Imoview vêm com o nº curto do Imoview (ex.: 856) no lugar do doc do Guess (00643928-4).
+        // O total do relatório também é um número solto, mas fica mais à esquerda (x < 45) — por isso o x >= 45 nos números curtos.
+        linhas(P, x => x.x < 100 && x.y < h.y - 2 && (/^(\d{8}-\d|S\/IDENTIF\.?)$/.test(x.s.trim()) || (x.x >= 45 && /^\d{1,7}$/.test(x.s.trim()))), h.y - 2, Math.max(tot ? tot.y + 2 : -1, inc ? inc.y : -1)).forEach(r => {
           const d = col(r, 0, 100); if (!d) return;
-          out.linhas.push({ doc: /^\d/.test(d) ? d : '', nn: col(r, 100, 170), locatario: col(r, 170, 370), vencimento: iso(col(r, 370, 420)), credito: iso(col(r, 420, 465)),
+          out.linhas.push({ doc: /^\d/.test(d) ? d : '', imv: /^\d{1,7}$/.test(d) || undefined, nn: col(r, 100, 170), locatario: col(r, 170, 370), vencimento: iso(col(r, 370, 420)), credito: iso(col(r, 420, 465)),
             valor: num(col(r, 465, 528)), pagto: iso(colJ(r, 528, 570)), pago: num(col(r, 570, 650)), oc: col(r, 650, 668), ocorrencia: col(r, 668, 780) });
         });
       }
@@ -1051,7 +1053,7 @@
   const nomeTk = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z ]/g, ' ').split(' ').filter(x => x.length > 2 && !['LTDA', 'EPP', 'EIRELI', 'DOS', 'DAS'].includes(x));
   const emLotes = async (ids, cols) => { const out = []; for (let i = 0; i < ids.length; i += 150) out.push(...await todos('fin_lote_itens', `?select=${cols}&lote_id=in.(${ids.slice(i, i + 150).join(',')})`)); return out; };
   async function classificar(ret) {
-    const liq = ret.linhas.filter(l => l.oc === '6' && l.doc);   // "S/IDENTIF." (pagamento sem documento) fica para o Guess
+    const liq = ret.linhas.filter(l => l.oc === '6' && l.doc && !l.imv);   // "S/IDENTIF." (pagamento sem documento) fica para o Guess; boleto do Imoview é baixado pelo próprio Imoview
     // nº do documento do Guess → contrato do Guess
     const docs = [...new Set(liq.map(l => l.doc).filter(Boolean))], gb = new Map();
     for (let i = 0; i < docs.length; i += 100) (await todos('guess_fin_boletos', `?select=documento,contrato&documento=in.(${docs.slice(i, i + 100).map(d => `"${d}"`).join(',')})`)).forEach(b => gb.set(b.documento, b.contrato));
@@ -1172,15 +1174,15 @@
       return;
     }
     const cls = _retAb.cls, n = {}; cls.forEach(x => { n[x.sit] = (n[x.sit] || 0) + 1; });
-    const outras = { baixa: r.linhas.filter(l => l.oc === '9'), semid: r.linhas.filter(l => !l.doc && l.oc === '6'), registro: r.linhas.filter(l => l.oc === '2' || l.oc === '4') };
+    const outras = { baixa: r.linhas.filter(l => l.oc === '9'), semid: r.linhas.filter(l => !l.doc && l.oc === '6'), registro: r.linhas.filter(l => l.oc === '2' || l.oc === '4'), imoview: r.linhas.filter(l => l.imv && l.oc === '6') };
     const somaPago = L => R$(soma(L, x => x.l.pago));
     const chip = (k, lb, q, cor) => `<button class="btn bsm ${_retF === k ? 'btn-p' : 'btn-o'}" onclick="Financeiro.retFiltro('${k}')" ${cor && _retF !== k ? `style="color:${cor}"` : ''}>${esc(lb)} <b>${q}</b></button>`;
     const vis = _retF === 'todos' ? cls : cls.filter(x => x.sit === _retF), sel = cls.filter(x => x.sit === 'pronto' && _retAb.marc.has(x.chave));
     const lote = podeCorrigirFinanceiroEmLote();
     let corpo;
-    if (_retF === 'baixa' || _retF === 'registro') {
+    if (_retF === 'baixa' || _retF === 'registro' || _retF === 'imoview') {
       const L = outras[_retF];
-      corpo = `<div style="font-size:12px;color:#64748b;margin-bottom:6px">${_retF === 'baixa' ? 'Boletos baixados no banco sem pagamento (cancelados ou substituídos pelo Guess). Não geram baixa no Imoview; confira se a cobrança do mês continua certa.' : 'Registro dos boletos novos no banco. Nada a fazer.'}</div>
+      corpo = `<div style="font-size:12px;color:#64748b;margin-bottom:6px">${_retF === 'baixa' ? 'Boletos baixados no banco sem pagamento (cancelados ou substituídos pelo Guess). Não geram baixa no Imoview; confira se a cobrança do mês continua certa.' : _retF === 'imoview' ? 'Boletos emitidos pelo Imoview (nº curto do Imoview) que foram pagos. A baixa deles vem do retorno do banco processado no próprio Imoview — não entram no lote daqui, para não baixar duas vezes. Confira no Imoview se ficaram quitados.' : 'Registro dos boletos novos no banco (os de nº curto são boletos do Imoview). Nada a fazer.'}</div>
         <div class="tw tbl"><table><thead><tr><th>Documento</th><th>Locatário</th><th>Vencimento</th><th>Valor</th><th>Ocorrência</th></tr></thead><tbody>
         ${L.map(l => `<tr><td style="font-size:12px">${esc(l.doc || l.nn)}</td><td>${esc(l.locatario)}</td><td>${br(l.vencimento)}</td><td style="text-align:right">${R$(l.valor)}</td><td style="font-size:12px">${esc(l.ocorrencia)}</td></tr>`).join('')}</tbody></table></div>`;
     } else {
@@ -1202,7 +1204,7 @@
         ${lote ? `<button class="btn btn-p" ${sel.length ? '' : 'disabled'} onclick="Financeiro.retLote()">Montar lote de baixa (${sel.length})</button>` : '<span style="font-size:12px;color:#64748b">O lote de baixa é montado pelo Rodrigo ou pelo Nogueira.</span>'}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
         ${chip('todos', 'Todos os pagamentos', cls.length)}${Object.keys(SITR).filter(k => n[k]).map(k => chip(k, SITR[k][0], n[k], SITR[k][1])).join('')}
-        ${outras.baixa.length ? chip('baixa', 'Baixas simples do banco', outras.baixa.length) : ''}${chip('registro', 'Registros de boleto', outras.registro.length)}</div>` + corpo +
+        ${outras.baixa.length ? chip('baixa', 'Baixas simples do banco', outras.baixa.length) : ''}${chip('registro', 'Registros de boleto', outras.registro.length)}${outras.imoview.length ? chip('imoview', 'Pagos — boletos do Imoview', outras.imoview.length) : ''}</div>` + corpo +
       `<div style="font-size:12px;color:#64748b;margin-top:8px">A baixa quita só a cobrança do locatário (valor pago, data do crédito, conta do boleto). Multa e juros do Imoview são zerados quando o boleto foi pago pelo valor; se o banco cobrou juros, eles entram como juros. O repasse ao proprietário não é mexido. Pagamento “sem identificação” no banco não aparece aqui: ${outras.semid.length ? `<b>${outras.semid.length}</b> neste retorno, ver no Guess` : 'nenhum neste retorno'}.</div>`;
   }
   function retFiltro(k) { _retF = k; renderRet(); }
