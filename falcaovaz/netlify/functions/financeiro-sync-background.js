@@ -1,7 +1,7 @@
 // ÁREA DO FINANCEIRO (28/11/2026) — cópia financeira do Imoview + conferência. Função de FUNDO (até 15 min).
 // Disparada por financeiro-sync.js (agendada 4x/dia e botão "Atualizar agora" do portal). Só aceita o cabeçalho x-sync.
 // Cada execução:
-//   1) contratos ATIVOS (RetornarContratos situacao=1) → fin_contratos (sem CPF; só se o locatário/locador é PJ)
+//   1) contratos ATIVOS (RetornarContratos situacao=1) → fin_contratos (CPF/CNPJ de locatário e locadores desde 03/12/2026: nota fiscal dos locadores)
 //   2) movimentos da JANELA (mês anterior até +3 meses) → fin_movimentos; o que sumiu da janela (regerado/excluído no Imoview) é apagado
 //   3) histórico: recua 3 meses por execução até 12 meses; depois, só o que mudou (dataHoraInicialUltimaAlteracao)
 //   4) conferência → fin_alertas (reescrita inteira; as marcações do financeiro ficam em fin_tratativas, pela chave)
@@ -15,6 +15,7 @@ const brHora = d => { const x = new Date(d.getTime() - 3 * 3600e3); return `${br
 const iso = s => { const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
 const num = v => typeof v === 'number' ? v : (v == null || v === '' ? null : Number(String(v).replace(/\./g, '').replace(',', '.')));
 const dig = s => String(s || '').replace(/\D/g, '').length;
+const digitos = s => String(s || '').replace(/\D/g, '');   // CPF/CNPJ só p/ a nota fiscal dos locadores (03/12/2026)
 const R$ = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const mesDe = s => String(s || '').slice(0, 7);
 const addMes = (d, n) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1));
@@ -64,12 +65,12 @@ const movimento = (m, agora) => ({
   atualizado_em: agora });
 const contrato = (c, agora) => { const im = (c.imoveis || [])[0] || {}, si = c.seguroincendio || {}, gl = c.garantialocaticia || {};
   return { codigo: c.codigo, codigo_auxiliar: (c.codigoauxiliar || '').trim(), situacao: c.situacao || '', status: c.status || '', endereco: im.endereco || '',
-    locatario_codigo: c.locatariocodigo || null, locatario_nome: c.locatarionome || '', locatario_pj: dig(c.locatariocpf) === 14,
+    locatario_codigo: c.locatariocodigo || null, locatario_nome: c.locatarionome || '', locatario_pj: dig(c.locatariocpf) === 14, locatario_doc: digitos(c.locatariocpf), imovel: Object.fromEntries(Object.entries(im).filter(([, v]) => v == null || typeof v !== 'object')),   // doc: nota fiscal dos locadores (03/12/2026)
     valor_aluguel: num(c.valoraluguel), taxa_adm: num(c.taxaadministracao), tipo_taxa_adm: c.tipotaxaadministracao || '',
     taxa_intermediacao: num(c.taxaintermediacao), tipo_taxa_intermediacao: c.tipotaxaintermediacao || '',
     data_inicio: iso(c.datainicio), data_fim: iso(c.datafim), data_proximo_reajuste: iso(c.dataproximoreajuste), data_proximo_aluguel: iso(c.dataproximoaluguel), guess_prox_reajuste: null,
     indice_reajuste: c.indicereajuste || '', dia_vencimento: c.diavencimentoaluguel || null, garantia: c.garantia || '', garantido: c.garantido || '', destinacao: c.destinacao || '',
-    locadores: (c.imoveis || []).flatMap(i => (i.locadores || []).map(l => ({ codigo: l.codigo, nome: l.nome || '', percentual: num(l.percentual) || 0, forma_repasse: l.formarepasse || '', pj: dig(l.cpfcnpj) === 14 }))),
+    locadores: (c.imoveis || []).flatMap(i => (i.locadores || []).map(l => ({ codigo: l.codigo, nome: l.nome || '', percentual: num(l.percentual) || 0, forma_repasse: l.formarepasse || '', pj: dig(l.cpfcnpj) === 14, doc: digitos(l.cpfcnpj) }))),
     seguro_incendio: { seguradora: si.seguradora || '', inicio: iso(si.datainicio), fim: iso(si.datafim), valor: num(si.valor) },
     garantia_locaticia: { forma: gl.forma || '', tipo: gl.tipo || '', seguradora: gl.seguradora || '', inicio: iso(gl.datainicio), fim: iso(gl.datafim), valor: num(gl.valor) },
     atualizado_em: agora }; };
