@@ -1,6 +1,6 @@
-// E-MAIL DA PAUTA: RESUMO aos participantes quando o Rodrigo fecha a apresentação da reunião (03/12/2026; antes era um lembrete
-// às 7h30 que nunca foi ligado). Números do mês atual × anterior, encaminhamentos, pauta tratada e notícia aprovada.
-// Usado por pauta-email-teste.js (botão ✉ do portal = só para quem pediu; modo 'participantes' = ao fechar a apresentação).
+// E-MAIL DA PAUTA aos participantes quando o Rodrigo APROVA a apresentação final, normalmente antes da reunião (03/12/2026;
+// antes era um lembrete às 7h30 que nunca foi ligado). Números do mês atual × anterior, pauta e notícia aprovada.
+// Usado por pauta-email-teste.js (botão ✉ do portal = só para quem pediu; modo 'participantes' = botão "Aprovar e enviar").
 // Não é função para chamar direto: o handler abaixo devolve 404.
 const ORDEM = ['terca', 'felippe', 'emilia', 'renata', 'christiane', 'quarta', 'juridico', 'locacao'];
 // mesma configuração do portal (js/08-pauta.js) — dia, hora e participantes
@@ -42,26 +42,22 @@ const COR = { verde: '#047857', amarelo: '#b45309', vermelho: '#b91c1c' };
 
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const nomeMes = k => k ? MESES[+k.slice(5, 7) - 1] + '/' + k.slice(2, 4) : '';
+const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const brD = s => String(s || '').slice(0, 10).split('-').reverse().join('/');
 
-// RESUMO DA REUNIÃO (03/12/2026): sai quando o Rodrigo fecha a apresentação (antes era lembrete às 7h30, nunca ligado).
-// Números do mês atual × mês anterior, pauta tratada, encaminhamentos decididos e notícia aprovada.
 async function montar(rest, k, dia) {
   const c = REU[k], semana = iso(segunda(dia));
-  const [[ret], itens, sug, tars, encs] = await Promise.all([
+  const [[ret], itens, sug, tars] = await Promise.all([
     rest(`pauta_retratos?select=dados,gerado_em&reuniao=eq.${c.aba}&data_reuniao=eq.${semana}`).then(r => r.json()),
     rest(`calendar_pauta?select=item,responsavel,status,data_reuniao&reuniao=eq.${c.aba}&data_reuniao=lte.${semana}&order=data_reuniao.asc,id.asc`).then(r => r.json()),
     rest(`pauta_sugestoes?select=tipo,titulo,detalhe,fonte,link&reuniao=eq.${c.aba}&data_reuniao=eq.${semana}&status=eq.aprovada&order=gravidade.desc,ordem.asc`).then(r => r.json()),
     rest('calendar_tarefas?select=titulo,responsavel,status').then(r => r.json()).catch(() => []),
-    // encaminhamentos feitos no último slide: vão para a próxima ocorrência com "➡️ " no início
-    rest(`calendar_pauta?select=item,responsavel,data_reuniao&reuniao=eq.${c.aba}&data_reuniao=gt.${semana}&item=like.${encodeURIComponent('➡️*')}&order=id.asc`).then(r => r.json()).catch(() => []),
   ]);
   const abertos = (Array.isArray(itens) ? itens : []).filter(i => !/conclu/i.test(i.status || ''));
   // + tarefas do grupo em aberto
   const nrm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
   const vistos = new Set(abertos.map(i => nrm(i.item)));
   for (const t of tarefasDoGrupo(k, tars)) { const n = nrm(t.titulo); if (n && !vistos.has(n)) { vistos.add(n); abertos.push({ item: t.titulo, responsavel: t.responsavel }); } }
-  const enc = Array.isArray(encs) ? encs : [];
   const noticia = (Array.isArray(sug) ? sug : []).find(s => s.tipo === 'noticia');
   const R = ret && ret.dados;
   const td = 'padding:5px 7px;border-bottom:1px solid #f1f5f9;vertical-align:top';
@@ -71,15 +67,13 @@ async function montar(rest, k, dia) {
       <td style="${td};color:#334155;white-space:nowrap">${esc(i.ant || '')}</td><td style="${td};color:#64748b;font-size:12px">${esc([i.meta, i.ritmo, i.nota].filter(Boolean).join(' · '))}</td></tr>`).join('')}</table>`;
   const li = i => `<li>${esc(String(i.item).replace(/^➡️\s*/, ''))}${i.responsavel ? ` <span style="color:#64748b">— ${esc(i.responsavel)}</span>` : ''}</li>`;
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#0f172a;max-width:720px">
-    <p>Resumo da <b>${esc(c.titulo)}</b> de ${esc(brD(iso(dia)))}.</p>
-    <h3 style="margin:18px 0 4px">➡️ Encaminhamentos (${enc.length})</h3>
-    ${enc.length ? `<ol style="font-size:14px;line-height:1.5">${enc.map(li).join('')}</ol><div style="font-size:12px;color:#64748b">Entram na pauta da próxima reunião (semana de ${esc(brD(enc[0].data_reuniao))}).</div>` : '<p style="color:#64748b">Nenhum encaminhamento registrado na apresentação.</p>'}
-    ${R ? `<h3 style="margin:18px 0 4px">📊 Números</h3>${R.blocos.map(bloco).join('')}` : ''}
-    <h3 style="margin:18px 0 4px">📋 Pauta tratada (${abertos.length})</h3>
+    <p>Segue a pauta da <b>${esc(c.titulo)}</b> de ${esc(DIAS[dia.getUTCDay()])}, ${esc(brD(iso(dia)))}, às <b>${c.hora}</b>.</p>
+    <h3 style="margin:18px 0 4px">📋 Pauta (${abertos.length})</h3>
     ${abertos.length ? `<ol style="font-size:14px;line-height:1.5">${abertos.map(li).join('')}</ol>` : '<p style="color:#64748b">Sem itens em aberto.</p>'}
+    ${R ? `<h3 style="margin:18px 0 4px">📊 Números</h3>${R.blocos.map(bloco).join('')}` : ''}
     ${noticia ? `<h3 style="margin:18px 0 4px">📰 Notícia da quinzena</h3><p style="font-size:14px"><b>${esc(noticia.titulo)}</b><br>${esc(noticia.detalhe)}${noticia.link ? `<br><a href="${esc(noticia.link)}">${esc(noticia.fonte || 'fonte')}</a>` : ''}</p>` : ''}
     <p style="font-size:13px;color:#64748b;margin-top:20px">Pauta e apresentação no portal: <a href="https://novasp.netlify.app/">novasp.netlify.app</a> → Calendar → ${esc(c.pag)}.</p></div>`;
-  return { assunto: `Resumo: ${c.titulo} de ${brD(iso(dia)).slice(0, 5)}`, html, itens: abertos.length, encaminhamentos: enc.length };
+  return { assunto: `Pauta: ${c.titulo} — ${brD(iso(dia)).slice(0, 5)} às ${c.hora}`, html, itens: abertos.length };
 }
 
 async function destinatarios(rest, k) {
@@ -93,13 +87,13 @@ async function destinatarios(rest, k) {
   return { para: [...new Set(out)], falta };
 }
 
-async function enviar({ rest, rk, k, dia, para, momento = 'depois', quem = '' }) {
+async function enviar({ rest, rk, k, dia, para, momento = 'antes', quem = '' }) {
   const e = await montar(rest, k, dia);
   const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + rk, 'Content-Type': 'application/json' },
     body: JSON.stringify({ from: 'Portal Nova São Paulo <avisos@novasaopaulo.com.br>', to: para, subject: e.assunto, html: e.html }) });
   const txt = (await r.text()).slice(0, 300);
   await rest('pauta_envios', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ reuniao: REU[k].aba, data_reuniao: iso(segunda(dia)), momento, para, enviado_por: quem, resultado: (r.ok ? 'ok ' : 'erro ') + txt }) }).catch(() => {});
-  return { ok: r.ok, status: r.status, resultado: txt, encaminhamentos: e.encaminhamentos };
+  return { ok: r.ok, status: r.status, resultado: txt };
 }
 
 module.exports = { REU, ORDEM, spHoje, ehHoje, iso, segunda, montar, destinatarios, enviar };

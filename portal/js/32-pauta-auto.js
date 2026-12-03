@@ -48,12 +48,14 @@
     el.innerHTML = '<div style="padding:20px;color:#94a3b8">Carregando…</div>';
     try {
       const aba = S.cfg.aba;
-      const [ret, sugs, itens, tars] = await Promise.all([
+      const [ret, sugs, itens, tars, env] = await Promise.all([
         db.get('pauta_retratos', `?select=*&reuniao=eq.${aba}&data_reuniao=eq.${S.semana}`),
         db.get('pauta_sugestoes', `?select=*&reuniao=eq.${aba}&data_reuniao=eq.${S.semana}&order=gravidade.desc,ordem.asc,id.asc`),
         db.get('calendar_pauta', `?select=id,item,responsavel,status,data_reuniao,comentario&reuniao=eq.${aba}&order=data_reuniao.asc,id.asc`),
         gasGetCached(GAS_CALENDAR, { action: 'read', sheet: 'TAREFAS' }).then(gasParseRows).catch(() => []),
+        db.get('pauta_envios', `?select=enviado_em,enviado_por&reuniao=eq.${aba}&data_reuniao=eq.${S.semana}&momento=eq.antes&resultado=like.ok*&order=enviado_em.desc&limit=1`).catch(() => []),
       ]);
+      S.envio = (env || [])[0] || null;
       S.retrato = (ret || [])[0] || null; S.sugs = sugs || [];
       // itens da pauta desta reunião: pendentes de qualquer semana até esta (os concluídos não entram na apresentação)
       const nat = (itens || []).filter(x => { const st = String(x.status || '').toLowerCase(); return st.includes('conclu') ? false : String(x.data_reuniao || '') <= S.semana; });
@@ -97,8 +99,10 @@
         <div class="pst">${diaSemana(S.dia)}, ${br(S.dia)}${S.cfg.hora ? ' · ' + S.cfg.hora : ''} · ${esc(part)}</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-o" onclick="goTo('pauta-${S.tipo}')">← Pauta</button>
-        ${adm ? `<button class="btn btn-o" onclick="PautaAuto.atualizar(this)">⟳ Atualizar números</button><button class="btn btn-o" onclick="PautaAuto.testarEmail(this)" title="Manda o resumo desta reunião só para você. Para os participantes, ele sai sozinho quando você fecha a apresentação no dia da reunião">✉ Testar e-mail</button><button class="btn btn-o" onclick="PautaAuto.metas()">Metas</button>` : ''}
-        <button class="btn btn-p" onclick="PautaAuto.apresentar()">▶ Apresentar</button></div></div>
+        ${adm ? `<button class="btn btn-o" onclick="PautaAuto.atualizar(this)">⟳ Atualizar números</button><button class="btn btn-o" onclick="PautaAuto.testarEmail(this)" title="Manda o e-mail desta reunião só para você, para conferir antes de aprovar">✉ Testar e-mail</button><button class="btn btn-o" onclick="PautaAuto.metas()">Metas</button>` : ''}
+        <button class="btn btn-o" onclick="PautaAuto.apresentar()">▶ Apresentar</button>
+        ${adm ? (S.envio ? `<span style="align-self:center;font-size:12px;color:#047857">✓ Aprovada e enviada aos participantes em ${new Date(S.envio.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span><button class="btn btn-o" onclick="PautaAuto.aprovarEnviar(this,true)">Reenviar</button>`
+          : `<button class="btn btn-p" onclick="PautaAuto.aprovarEnviar(this)" title="Manda a pauta, os números e a notícia aprovada por e-mail a todos os participantes da reunião">✓ Aprovar e enviar aos participantes</button>`) : ''}</div></div>
       <div style="font-size:12px;color:#64748b;margin:-6px 0 12px">${S.retrato ? `Números de ${new Date(S.retrato.gerado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${R.fracao_mes}% do mês (dias úteis)${R.mes_ant ? ' · ' + legendaMeses(R) : ''}` : 'Ainda sem números para esta reunião — a rotina roda nos dias úteis às 6h' + (adm ? ' (ou clique em ⟳ Atualizar números)' : '') + '.'}</div>
       ${R ? R.blocos.map(b => `<div style="font-weight:700;margin:10px 0 6px">${esc(b.titulo)}</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">${b.itens.map(it => cardKpi(it, R)).join('')}</div>`).join('') : ''}
@@ -175,15 +179,29 @@
     if (btn) { btn.disabled = false; btn.textContent = '⟳ Atualizar números'; }
   }
 
-  // resumo da reunião: aqui vai só para quem clicou; para os participantes sai ao fechar a apresentação (enviarResumo)
+  // e-mail da reunião: aqui vai só para quem clicou; para os participantes sai no botão "Aprovar e enviar" (aprovarEnviar)
   async function testarEmail(btn) {
     if (!S) return; if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
     try {
       const r = await fetch(EMAIL_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify({ reuniao: S.tipo }) });
       const j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.erro || r.status);
-      toast(`E-mail de teste enviado para ${j.para}. Ao fechar a apresentação no dia da reunião, vai para ${j.participantes} participante(s)` + (j.sem_email && j.sem_email.length ? ` (sem e-mail: ${j.sem_email.join(', ')})` : '') + '.', 'ok');
+      toast(`E-mail de teste enviado para ${j.para}. Ao aprovar, vai para ${j.participantes} participante(s)` + (j.sem_email && j.sem_email.length ? ` (sem e-mail: ${j.sem_email.join(', ')})` : '') + '.', 'ok');
     } catch (e) { toast('Não enviou: ' + e.message, 'err'); }
     if (btn) { btn.disabled = false; btn.textContent = '✉ Testar e-mail'; }
+  }
+  // 03/12/2026 (Rodrigo): aprovar a apresentação final (normalmente antes da reunião) = e-mail a todos os participantes
+  async function aprovarEnviar(btn, reenviar) {
+    if (!S || !ehAdmin()) return;
+    if (reenviar && !confirm('Mandar o e-mail de novo a todos os participantes?')) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
+    try {
+      const r = await fetch(EMAIL_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify({ reuniao: S.tipo, modo: 'participantes', reenviar: !!reenviar }) });
+      const j = await r.json().catch(() => ({}));
+      if (j.ja_enviado) { toast('Já tinha sido enviada aos participantes.', 'ok'); await carregar(); return; }
+      if (!r.ok || !j.ok) throw new Error(j.erro || j.pulado || r.status);
+      toast(`Aprovada — e-mail enviado a ${j.enviados} participante(s)` + (j.sem_email && j.sem_email.length ? ` (sem e-mail no cadastro: ${j.sem_email.join(', ')})` : '') + '.', 'ok');
+      await carregar();
+    } catch (e) { toast('Não enviou: ' + e.message, 'err'); if (btn) { btn.disabled = false; btn.textContent = reenviar ? 'Reenviar' : '✓ Aprovar e enviar aos participantes'; } }
   }
 
   // ── metas ──
@@ -227,15 +245,14 @@
     for (let i = 0; i < Math.max(1, S.itens.length); i += 7) L.push(`<h2>Pauta</h2>${S.itens.length ? `<ol class="pa-itens" start="${i + 1}">${S.itens.slice(i, i + 7).map(x => `<li>${esc(x.item)}${x.responsavel ? ` <span>— ${esc(x.responsavel)}</span>` : ''}</li>`).join('')}</ol>` : '<p class="pa-det">Sem itens em aberto.</p>'}`);
     apr.filter(s => s.tipo === 'noticia').forEach(s => L.push(`<div class="pa-tag">Notícia da quinzena</div><h2>${esc(s.titulo)}</h2><p class="pa-det">${esc(s.detalhe)}</p>
       ${s.link ? `<div class="pa-fonte"><a href="${esc(s.link)}" target="_blank" rel="noopener">${esc(s.fonte || 'fonte')} ↗</a></div>` : ''}`));
-    L.push(`<h2>Encaminhamentos</h2><p class="pa-det">O que ficou decidido entra na pauta da próxima reunião.${ehAdmin() ? ' Ao sair da apresentação, o resumo vai por e-mail para os participantes.' : ''}</p>
+    L.push(`<h2>Encaminhamentos</h2><p class="pa-det">O que ficou decidido entra na pauta da próxima reunião.</p>
       <div class="pa-enc"><input id="pa-enc-txt" placeholder="Encaminhamento" onkeydown="event.stopPropagation()"><select id="pa-enc-resp" onkeydown="event.stopPropagation()"><option value="">Responsável</option>${(PAUTA_PARTICIPANTES[S.tipo] || []).map(n => `<option>${esc(n)}</option>`).join('')}</select>
       <button onclick="PautaAuto.encaminhar()">Adicionar</button></div><ul class="pa-encl" id="pa-encl"></ul>`);
     return L;
   }
-  let _abertoEm = 0, _viuFim = false;
   function apresentar() {
     if (!S) return;
-    _sl = slides(); _i = 0; _abertoEm = Date.now(); _viuFim = _sl.length <= 1;
+    _sl = slides(); _i = 0;
     let o = document.getElementById('pa-show');
     if (!o) {
       o = document.createElement('div'); o.id = 'pa-show';
@@ -268,29 +285,11 @@
   }
   function teclas(e) { const o = document.getElementById('pa-show'); if (!o || o.style.display === 'none') return; if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); ir(1); } else if (e.key === 'ArrowLeft') ir(-1); else if (e.key === 'Escape') fechar(); }
   function mostrar() { document.getElementById('pa-corpo').innerHTML = _sl[_i]; document.getElementById('pa-cont').textContent = `${_i + 1} / ${_sl.length}`; }
-  function ir(n) { _i = Math.max(0, Math.min(_sl.length - 1, _i + n)); if (_i === _sl.length - 1) _viuFim = true; mostrar(); }
+  function ir(n) { _i = Math.max(0, Math.min(_sl.length - 1, _i + n)); mostrar(); }
   function fechar() {
     const o = document.getElementById('pa-show'); if (!o || o.style.display === 'none') return;
     o.style.display = 'none'; try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* */ }
-    enviarResumo(); carregar();
-  }
-  // 03/12/2026 (Rodrigo): o e-mail aos participantes sai quando ele FECHA a apresentação — só admin, só no dia da reunião, depois
-  // do horário de início, e só se a apresentação chegou ao último slide ou ficou aberta 10 min (abrir para conferir antes não envia).
-  // A função manda uma vez por reunião (pauta_envios).
-  async function enviarResumo() {
-    if (!S || !ehAdmin()) return;
-    const agora = new Date(), hojeIso = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
-    if (S.dia !== hojeIso) return;
-    const [hh, mm] = String(S.cfg.hora || '00:00').split(':').map(Number);
-    if (agora.getHours() * 60 + agora.getMinutes() < hh * 60 + (mm || 0)) return;
-    if (!_viuFim && Date.now() - _abertoEm < 10 * 60e3) return;
-    try {
-      const r = await fetch(EMAIL_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify({ reuniao: S.tipo, modo: 'participantes' }) });
-      const j = await r.json().catch(() => ({}));
-      if (j.ja_enviado) return;
-      if (!r.ok || !j.ok) throw new Error(j.erro || j.pulado || r.status);
-      toast(`Resumo da reunião enviado por e-mail a ${j.enviados} participante(s)` + (j.encaminhamentos ? `, com ${j.encaminhamentos} encaminhamento(s)` : '') + (j.sem_email && j.sem_email.length ? ` (sem e-mail no cadastro: ${j.sem_email.join(', ')})` : '') + '.', 'ok');
-    } catch (e) { toast('O resumo da reunião não foi enviado: ' + e.message, 'err'); }
+    carregar();
   }
   async function encaminhar() {
     const t = document.getElementById('pa-enc-txt'), r = document.getElementById('pa-enc-resp'); const txt = (t.value || '').trim(); if (!txt) return;
@@ -302,5 +301,5 @@
     t.value = ''; r.value = ''; t.focus();
   }
 
-  window.PautaAuto = { abrir, carregar, decidir, sugestoesNaPauta, atualizar, testarEmail, metas, salvarMeta, voltar: () => { if (S) render(); }, apresentar, ir, fechar, encaminhar, proxima };
+  window.PautaAuto = { abrir, carregar, decidir, sugestoesNaPauta, atualizar, testarEmail, aprovarEnviar, metas, salvarMeta, voltar: () => { if (S) render(); }, apresentar, ir, fechar, encaminhar, proxima };
 })();
