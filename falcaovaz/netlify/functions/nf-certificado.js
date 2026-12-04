@@ -1,10 +1,10 @@
-// Instala o e-CNPJ A1 da NovaSP para a emissão das notas dos locadores (03/12/2026). SÓ ADMIN (rpc pauta_eh_admin).
+// Instala o e-CNPJ A1 da NovaSP para a emissão das notas dos locadores (03/12/2026). Admin e Nogueira (rpc financeiro_lote_pode — 04/12: quem cuida é o Nogueira).
 // O portal abre o .pfx no navegador com a senha (que não é enviada) e manda {certPem, keyPem, cadeia}. Aqui: confere o par,
 // exige que seja e-CNPJ da NovaSP (raiz 62.407.218), cifra e grava em nf_certificado (sem leitura pelo portal).
 const C = require('./nf-core.js');
 const RAIZ_NOVASP = '62407218';
 exports.handler = async (event) => {
-  const a = await C.abrir(event, 'pauta_eh_admin'); if (a.fim) return a.fim;
+  const a = await C.abrir(event, 'financeiro_lote_pode'); if (a.fim) return a.fim;
   const { resp, rest, body, quem } = a;
   try {
     const { certPem, keyPem } = body;

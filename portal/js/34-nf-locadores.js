@@ -4,7 +4,7 @@
 //   • Notas do mês: "Preparar" cria uma nota por aluguel pago × locador emissor (falcaovaz nf-preparar); "Emitir" manda à NFS-e Nacional
 //     (nf-emitir — só admin e Nogueira, financeiro_lote_pode). Ambiente começa em TESTES (produção restrita da Receita).
 //   • Emissores: quem emite (PJ sempre; PF > R$ 240 mil e > 3 imóveis), situação da procuração, e-mail.
-//   • Certificado (só admin): o .pfx é aberto AQUI no navegador com a senha (node-forge); só certificado + chave vão para o servidor,
+//   • Certificado (admin e Nogueira — financeiro_lote_pode, 04/12/2026): o .pfx é aberto AQUI no navegador com a senha (node-forge); só certificado + chave vão para o servidor,
 //     que cifra e guarda (nf-certificado). A senha não sai do computador.
 // SQL: sql/2026-12-03-nf-locadores.sql (+ -carga.sql)
 // ═══════════════════════════════════════════════════════════════
@@ -69,7 +69,7 @@
         <span style="flex:1"></span>
         ${S.lote ? `<button class="btn btn-p bsm" ${S.marcadas.size && certOk ? '' : 'disabled'} onclick="NfLoc.emitir(this)">Emitir ${S.marcadas.size || ''} selecionada(s)</button>` : ''}
         ${S.pode ? `<button class="btn btn-o bsm" ${S.marcadas.size ? '' : 'disabled'} onclick="NfLoc.dispensar()" title="Não emitir (ex.: locador pediu, valor errado). Pode voltar depois.">Dispensar</button>` : ''}</div>
-      ${!certOk ? `<div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:10px">Para emitir falta instalar o certificado digital (e-CNPJ A1) da NovaSP — aba <b>Certificado e configuração</b>${S.admin ? '' : ' (só o Rodrigo)'}.</div>` : ''}
+      ${!certOk ? `<div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:10px">Para emitir falta instalar o certificado digital (e-CNPJ A1) da NovaSP — aba <b>Certificado e configuração</b>${S.lote ? '' : ' (Nogueira ou Rodrigo)'}.</div>` : ''}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${kp('pronta', 'Prontas para emitir', '#1d4ed8')}${kp('emitida', 'Emitidas', '#047857')}${kp('erro', 'Com erro', '#b91c1c')}${kp('dispensada', 'Dispensadas', '#64748b')}</div>
       ${L.length ? `<div class="tw tbl"><table><thead><tr><th><input type="checkbox" ${sel.length && sel.every(n => S.marcadas.has(n.id)) ? 'checked' : ''} onchange="NfLoc.marcarTodas(this.checked)"></th><th>Locador (prestador)</th><th>Inquilino (tomador)</th><th>Contrato / imóvel</th><th style="text-align:right">Valor</th><th>Pago em</th><th>Situação</th></tr></thead><tbody>
         ${L.map(n => { const s = SIT[n.situacao] || SIT.pronta, pode = ['pronta', 'erro'].includes(n.situacao);
@@ -148,7 +148,7 @@
     return `<div class="card"><div class="cb">
         <div style="font-weight:700;margin-bottom:6px">Certificado digital da NovaSP (e-CNPJ A1)</div>
         ${c ? `<div style="font-size:13px">${esc(c.titular)} · CNPJ ${esc(doc(c.cnpj))} · <b style="color:${venc ? '#b91c1c' : '#047857'}">${venc ? 'VENCIDO em' : 'válido até'} ${br(c.validade)}</b><br><span style="color:#64748b">instalado por ${esc(c.enviado_por)} em ${new Date(c.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></div>` : '<div style="font-size:13px;color:#b45309">Ainda não instalado.</div>'}
-        ${S.admin ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        ${S.lote ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <input type="file" id="nf-pfx" accept=".pfx,.p12" class="fc" style="max-width:280px"><input type="password" id="nf-senha" class="fc" placeholder="Senha do certificado" autocomplete="off" style="max-width:220px">
             <button class="btn btn-p bsm" onclick="NfLoc.instalarCert(this)">${c ? 'Trocar certificado' : 'Instalar certificado'}</button></div>
           <div style="font-size:12px;color:#64748b;margin-top:6px">O arquivo é aberto aqui no seu navegador com a senha; a senha não é enviada nem guardada. Vai para o servidor só o certificado e a chave, que ficam guardados cifrados — ninguém consegue baixar pelo portal.</div>` : ''}
