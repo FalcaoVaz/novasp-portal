@@ -3,7 +3,8 @@
 //   POST {ids:[…]} (até 10)             → emite as notas 'pronta'/'erro' (DPS assinada com o e-CNPJ da NovaSP, procuradora)
 //   POST {acao:'cancelar', id, motivo}  → evento e101101 (autor = CNPJ do locador)
 // Ambiente em nf_config.ambiente ('restrita' = testes da Receita; 'producao'). Leiaute: ~/Downloads/nota-fiscal-locadores/ESPEC-DPS-LOCACAO.md
-// PENDENTE DO CONTADOR: CST/cClassTrib (nf_config ibscbs_residencial / ibscbs_comercial), dCompet (hoje = vencimento), base (só aluguel).
+// Leiaute: produção restrita 24/11/2026 (cTribNac 990301, gLocacao/gUnidImob) — ESPEC §8. CST/cClassTrib em nf_config (200/200027 = redução 70%).
+// PENDENTE DO CONTADOR: 200027 × 221001, redutor social, dCompet (hoje = vencimento), base (só aluguel).
 const C = require('./nf-core.js');
 
 const pick = (o, ...ks) => { for (const k of ks) { const v = o && o[k]; if (v != null && String(v).trim() !== '') return String(v).trim(); } return ''; };
@@ -74,7 +75,8 @@ exports.handler = async (event) => {
         if (![11, 14].includes(tdoc.length)) { await falha(n, 'CPF/CNPJ do inquilino ausente'); continue; }
         if (tdoc === cnpj) { await falha(n, 'inquilino e locador com o mesmo CNPJ'); continue; }
         const residencial = !/comerc|n[aã]o resid/i.test(ct.destinacao || '');
-        const trib = cfg[residencial ? 'ibscbs_residencial' : 'ibscbs_comercial'];
+        // testes: sem definição do contador usa 200/200027 (Anexo VIII: locação, redução de 70%); produção exige a configuração
+        const trib = cfg[residencial ? 'ibscbs_residencial' : 'ibscbs_comercial'] || (amb === 'restrita' ? { cst: '200', cClassTrib: '200027' } : null);
         if (!trib || !/^\d{3}$/.test(trib.cst || '') || !/^\d{6}$/.test(trib.cClassTrib || '')) { await falha(n, `falta definir CST/cClassTrib da locação ${residencial ? 'residencial' : 'comercial'} (contador)`); continue; }
         const im = imovelDe(ct), falta = [!/^\d{8}$/.test(im.CEP) && 'CEP', !im.xLgr && 'rua', !im.xBairro && 'bairro', !/^\d{7}$/.test(im.cLocPrestacao) && 'município (IBGE)'].filter(Boolean);
         if (falta.length) { await falha(n, 'endereço do imóvel incompleto no Imoview: falta ' + falta.join(', ')); continue; }
@@ -91,8 +93,10 @@ exports.handler = async (event) => {
         const { Id, inf } = C.montarDPS({ tpAmb, serie: cfg.serie || '1', nDPS, dCompet, cLocEmi: e.cod_mun || '3550308',
           prest: { CNPJ: cnpj, IM: e.im || '', opSimpNac: e.op_simp_nac || 1, regApTribSN: e.reg_ap_trib_sn },
           toma: { doc: tdoc, nome: n.tomador_nome || ct.locatario_nome || '' }, imovel: im, residencial, descricao: n.descricao || `Locação do imóvel ${n.imovel}`,
-          cIntContrib: `C${n.contrato}M${n.movimento}`, docRef: `Contrato de locação ${n.contrato}`, vServ: n.valor, cst: trib.cst, cClassTrib: trib.cClassTrib,
-          infCompl: 'NFS-e emitida por NOVA SAO PAULO (CNPJ 62.407.218/0001-12) na qualidade de procuradora do locador.' });
+          cIntContrib: `C${n.contrato}M${n.movimento}`, cst: trib.cst, cClassTrib: trib.cClassTrib,
+          // leiaute 24/11/2026: vTotOper = aluguel TOTAL do imóvel; vServ = pCopropriedade × vTotOper (a nota de cada coproprietário)
+          pCopropriedade: Number(n.percentual) || 100, vTotOper: Math.round(Number(n.valor) * 10000 / (Number(n.percentual) || 100)) / 100,
+          dVencOrig: String(n.vencimento || '').slice(0, 10) || undefined, ajustes: [] });   // redutor social (tp 04) etc.: só depois do contador
         const xml = C.assinar('DPS', '1.01', Id, inf, cert.certPem, cert.keyPem, cfg.assinatura || 'sha1');
         await marca(n.id, { situacao: 'emitindo', ndps: nDPS, id_dps: Id, tentativas: (n.tentativas || 0) + 1 });
         let r;

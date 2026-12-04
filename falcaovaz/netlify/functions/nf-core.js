@@ -78,31 +78,41 @@ function dhAgoraSP(segAntes = 60) {   // AAAA-MM-DDThh:mm:ss-03:00, alguns segun
   const d = new Date(Date.now() - segAntes * 1000 - 3 * 3600e3), i = d.toISOString();
   return i.slice(0, 19) + '-03:00';
 }
-// d = { tpAmb, serie, nDPS, dCompet, cLocEmi, prest:{CNPJ, IM, opSimpNac, regApTribSN}, toma:{doc, nome, email}, imovel:{cLocPrestacao, inscImobFisc, CEP, xLgr, nro, xCpl, xBairro},
-//       residencial, descricao, cIntContrib, docRef, vServ, cst, cClassTrib, infCompl }
+// Leiaute da produção restrita de 24/11/2026 (ESPEC-DPS-LOCACAO.md §8): cTribNac 990301 + IBSCBS/imovel/gLocacao + gUnidImob.
+// d = { tpAmb, serie, nDPS, dCompet, cLocEmi, prest:{CNPJ, IM, opSimpNac, regApTribSN}, toma:{doc, nome, email},
+//       imovel:{cLocPrestacao, inscImobFisc, CEP, xLgr, nro, xCpl, xBairro}, residencial, descricao, cIntContrib,
+//       vTotOper (aluguel TOTAL do imóvel no mês), pCopropriedade (% do locador), dVencOrig, cst, cClassTrib, ajustes:[{tp, v}] }
+// vServ = pCopropriedade × vTotOper (E0433, arredondamento half-even, tolerância R$ 0,01)
+const halfEven2 = x => { const y = x * 100, f = Math.floor(y), r = y - f; const n = Math.abs(r - 0.5) < 1e-9 ? (f % 2 === 0 ? f : f + 1) : Math.round(y); return n / 100; };
 function montarDPS(d) {
   const tpInsc = d.prest.CNPJ ? '2' : '1', insc = pad(d.prest.CNPJ || d.prest.CPF, 14);
   const Id = 'DPS' + d.cLocEmi + tpInsc + insc + pad(d.serie, 5) + pad(d.nDPS, 15);
   if (!/^DPS\d{42}$/.test(Id)) throw new Error('Id da DPS inválido: ' + Id);
   const tdoc = digitos(d.toma.doc);
+  const pCop = Math.round(Number(d.pCopropriedade || 100) * 100) / 100, vTot = halfEven2(Number(d.vTotOper));
+  const vServ = halfEven2(pCop * vTot / 100);
+  const ajustes = (d.ajustes || []).filter(x => x && Number(x.v) > 0);
   const inf = `<infDPS xmlns="${NS}" Id="${Id}">` + [
     t('tpAmb', d.tpAmb), t('dhEmi', dhAgoraSP()), t('verAplic', 'NSP-NFSe-1.0'), t('serie', String(Number(d.serie))), t('nDPS', String(d.nDPS)),
-    t('dCompet', d.dCompet), t('tpEmit', '1'), t('cLocEmi', d.cLocEmi),
+    t('dCompet', d.dCompet), t('tpEmit', '1'), t('finNFSe', '0'), t('cLocEmi', d.cLocEmi),
     t('prest', [d.prest.CNPJ ? t('CNPJ', d.prest.CNPJ) : t('CPF', d.prest.CPF), t('IM', d.prest.IM),
       t('regTrib', [t('opSimpNac', d.prest.opSimpNac || 1), Number(d.prest.opSimpNac) === 3 ? t('regApTribSN', d.prest.regApTribSN || 1) : '', t('regEspTrib', '0')])]),
     t('toma', [tdoc.length === 14 ? t('CNPJ', tdoc) : t('CPF', tdoc), t('xNome', limpa(d.toma.nome, 150)), t('email', limpa(d.toma.email, 80))]),
+    t('indDest', '0'),
     t('serv', [t('locPrest', [t('cLocPrestacao', d.imovel.cLocPrestacao)]),
-      t('cServ', [t('cTribNac', '990101'), t('xDescServ', limpa(d.descricao, 1000)), t('cNBS', d.residencial ? '110021000' : '110022000'), t('cIntContrib', String(d.cIntContrib || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 20))]),
-      (d.infCompl || d.docRef) ? t('infoCompl', [t('docRef', limpa(d.docRef, 255)), t('xInfComp', limpa(d.infCompl, 2000))]) : '']),
-    t('valores', [t('vServPrest', [t('vServ', dec2(d.vServ))]),
+      t('cServ', [t('cTribNac', '990301'), t('cNBS', d.residencial ? '110021000' : '110022000'), t('cIntContrib', String(d.cIntContrib || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 20)), t('xDescServ', limpa(d.descricao, 1000))])]),
+    t('valores', [t('vServPrest', [t('vServ', dec2(vServ))]),
       t('trib', [t('tribMun', [t('tribISSQN', '4'), t('tpRetISSQN', '1')]),
         t('totTrib', [Number(d.prest.opSimpNac) === 3 ? t('pTotTribSN', '0.00') : t('pTotTrib', [t('pTotTribFed', '0.00'), t('pTotTribEst', '0.00'), t('pTotTribMun', '0.00')])])])]),
-    t('IBSCBS', [t('finNFSe', '0'), t('cIndOp', '020101'), t('indDest', '0'),
-      t('imovel', [t('inscImobFisc', limpa(d.imovel.inscImobFisc, 30)),
-        t('end', [t('CEP', digitos(d.imovel.CEP)), t('xLgr', limpa(d.imovel.xLgr, 255)), t('nro', limpa(d.imovel.nro || 'S/N', 60)), t('xCpl', limpa(d.imovel.xCpl, 156)), t('xBairro', limpa(d.imovel.xBairro, 60))])]),
-      t('valores', [t('trib', [t('gIBSCBS', [t('CST', d.cst), t('cClassTrib', d.cClassTrib)])])])]),
+    t('IBSCBS', [t('cIndOp', '020101'),
+      t('imovel', [t('cMun', d.imovel.cLocPrestacao),
+        t('gLocacao', [t('pCopropriedade', dec2(pCop)), t('vTotOper', dec2(vTot)), t('dVencOrig', d.dVencOrig)]),
+        t('gUnidImob', [t('inscImobFisc', limpa(d.imovel.inscImobFisc, 30)),
+          t('end', [t('CEP', digitos(d.imovel.CEP)), t('xLgr', limpa(d.imovel.xLgr, 255)), t('nro', limpa(d.imovel.nro || 'S/N', 60)), t('xCpl', limpa(d.imovel.xCpl, 156)), t('xBairro', limpa(d.imovel.xBairro, 60))]),
+          ...ajustes.map(x => t('gAjusteBCLocImoveis', [t('tpAjusteBCLocImoveis', x.tp), t('vAjusteBCLocImoveis', dec2(x.v))]))])]),
+      t('valores', [t('trib', [t('CST', d.cst), t('cClassTrib', d.cClassTrib)])])]),
   ].join('') + '</infDPS>';
-  return { Id, inf };
+  return { Id, inf, vServ };
 }
 // assinatura XMLDSig enveloped, C14N, sem prefixo (E1228); alg 'sha1' | 'sha256'
 function assinar(raiz, versao, Id, inf, certPem, keyPem, alg = 'sha1') {
