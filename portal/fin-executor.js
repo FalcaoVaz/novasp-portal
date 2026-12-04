@@ -171,7 +171,8 @@
       return { situacao: 'ok', mensagem: `cancelado · cobranças do locatário em aberto: ${antes} antes → ${depois} depois` };
     },
     // Baixa de repasse pela planilha "Pagamentos PP" do Guess: só se a cobrança do locatário daquele vencimento JÁ estiver quitada no Imoview;
-    // acha o repasse em aberto do locador (mesmo cliente e vencimento), confere valor = Guess e quita (forma 7, conta 2, data do pagamento).
+    // acha o repasse em aberto do locador (mesmo cliente e vencimento), confere valor = Guess e quita (forma 7, conta 2, data do pagamento;
+    // sem conta de repasse no Imoview: forma 2 Dinheiro + observação — 04/12/2026).
     async baixa_repasse(it) {
       const a = it.antes || {}, d = it.depois || {}, venc = br(a.vencimento), dataQ = br(d.data), valor = +d.valor_pago;
       if (!venc || !dataQ || !(valor > 0) || !a.cliente) return { situacao: 'erro', mensagem: 'item incompleto' };
@@ -185,15 +186,18 @@
       if (!(rp.Valor < 0)) return { situacao: 'pulado', mensagem: 'repasse com saldo devedor do proprietário; nada gravado' };
       if (Math.abs(-rp.Valor - valor) > 0.02) return { situacao: 'pulado', mensagem: `repasse no Imoview ${fmt(-rp.Valor)} ≠ Guess ${fmt(valor)}; nada gravado` };
       // Transf./dep. (7): a tela do Imoview manda a conta bancária do proprietário (acertoContasFunctions.js); sem ela o Quitar não grava
-      const contaCli = rp.CodigoContaBancariaRepasse;
-      if (!(contaCli > 0)) return { situacao: 'pulado', mensagem: 'proprietário sem conta bancária de repasse no Imoview; nada gravado' };
+      // 04/12/2026 (Rodrigo): sem conta de repasse cadastrada, NÃO pula — o repasse já foi pago pelo Guess e a baixa só registra o fato.
+      // Quita como Dinheiro (forma 2: a tela do Imoview não pede conta bancária nessa forma — acertoContasFunctions, transBox false)
+      // e anota a origem em Informações complementares. Nenhuma das duas formas gera remessa/TED.
+      const contaCli = rp.CodigoContaBancariaRepasse, semConta = !(contaCli > 0);
       const respQ = await post('Movimento/Quitar', { DataQuitacao: dataQ, Movimentos: [{ CodigoMovimento: String(rp.CodigoMovimento), CodigoCliente: String(rp.CodigoCliente), TipoEnvolvido: '2' }],
-        Quitacoes: [{ FormaQuitacao: '7', ValorQuitacao: brv(-rp.Valor),   // o valor do Imoview (confere com o Guess até R$ 0,02 acima)
-          CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: String(contaCli), ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
-          ChequeNumeroContaQuitacao: null, ChequeNumeroQuitacao: null, NumeroParcelasQuitacao: null, InformacoesComplementaresQuitacao: null }], QuitacaoManualComCancelamento: false });
+        Quitacoes: [{ FormaQuitacao: semConta ? '2' : '7', ValorQuitacao: brv(-rp.Valor),   // o valor do Imoview (confere com o Guess até R$ 0,02 acima)
+          CodigoContaQuitacao: '2', CodigoContaBancariaClienteQuitacao: semConta ? null : String(contaCli), ChequeBancoQuitacao: null, ChequeNumeroAgenciaQuitacao: null,
+          ChequeNumeroContaQuitacao: null, ChequeNumeroQuitacao: null, NumeroParcelasQuitacao: null,
+          InformacoesComplementaresQuitacao: semConta ? `Pago pelo Guess em ${dataQ} (conta de repasse não cadastrada no Imoview)` : null }], QuitacaoManualComCancelamento: false });
       if ((await doMes()).some(x => String(x.CodigoMovimento) === String(rp.CodigoMovimento) && String(x.CodigoCliente) === String(rp.CodigoCliente)))
         return { situacao: 'erro', mensagem: `mandei quitar, mas o repasse continua em aberto · resposta do Imoview: ${respImoview(respQ)}` };
-      return { situacao: 'ok', mensagem: `repasse de ${venc}: quitado ${fmt(-rp.Valor)} em ${dataQ}` };
+      return { situacao: 'ok', mensagem: `repasse de ${venc}: quitado ${fmt(-rp.Valor)} em ${dataQ}${semConta ? ' (forma Dinheiro: proprietário sem conta de repasse no Imoview)' : ''}` };
     },
     // Baixa de boleto pelo retorno do banco: acha a cobrança EM ABERTO do locatário com o vencimento do boleto, confere que o valor do mês
     // (sem multa/juros/correção) = valor do boleto, zera os encargos (ou põe os juros cobrados pelo banco), confere total = valor pago e
