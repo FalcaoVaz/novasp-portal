@@ -510,7 +510,7 @@ const MENUS={
     {ic:'clipboardList', lb:'Pendências Guess × Imoview', pg:'fin-pendguess'},   // 01/12: conferência de cada backup do Guess
     {ic:'archive',   lb:'Retorno do banco',     pg:'fin-retorno'},   // 30/11: sobe os PDFs do Guess → conferência → baixa em lote
     {ic:'edit',      lb:'Correção em lote',     pg:'fin-lotes', se:'lote'},   // fase 3 (29/11): só admin e Nogueira
-    {ic:'clipboard', lb:'Notas dos locadores',  pg:'fin-notas'},   // 03/12: NFS-e de locação em nome do locador (procuração)
+    {ic:'clipboard', lb:'Notas dos locadores',  pg:'fin-notas', se:'lote'},   // 03/12: NFS-e de locação em nome do locador (procuração) — só admin e Nogueira até ir para produção
     {ic:'target',    lb:'Cobrança (inadimplentes)', pg:'inadimplentes', se:'cobranca'}   // fase 2 (29/11): mesma tela do módulo Cobrança
   ],
   cobranca:[
