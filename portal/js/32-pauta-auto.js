@@ -84,6 +84,27 @@
       ${it.ant != null && R ? `<div style="font-size:15px;font-weight:600;color:#475569">${esc(it.ant)} <span style="font-size:11px;font-weight:400;color:#94a3b8">${esc(nomeMes(R.mes_ant))}</span></div>` : ''}</div>
       ${it.meta ? `<div style="font-size:11px;color:#64748b">${esc(it.meta)}</div>` : ''}${it.ritmo ? `<div style="font-size:11px;color:#475569">${esc(it.ritmo)}</div>` : ''}${it.nota ? `<div style="font-size:11px;color:#64748b">${esc(it.nota)}</div>` : ''}</div>`;
   }
+  // 04/12/2026: blocos da produção da equipe — 'atencao' (pontos de atenção e destaques), 'funil' (barras) e 'tabela' (por corretor, comparação)
+  const NIVEL = { vermelho: ['#b91c1c', '#fee2e2', '●'], amarelo: ['#b45309', '#fef3c7', '●'], verde: ['#047857', '#d1fae5', '★'], info: ['#475569', '#f1f5f9', 'ℹ'] };
+  function celHtml(x) {
+    x = x || {}; const c = CORES[x.cor];
+    return `<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9;text-align:right;white-space:nowrap;${c ? `background:${c[1]}` : ''}"><div style="font-weight:600;${c ? `color:${c[0]}` : ''}">${esc(x.v == null ? '—' : x.v)}</div>${x.ant != null ? `<div style="font-size:11px;color:#94a3b8">${esc(x.ant)}</div>` : ''}${x.nota ? `<div style="font-size:10px;color:${c ? c[0] : '#64748b'}">${esc(x.nota)}</div>` : ''}</td>`;
+  }
+  function blocoHtml(b, R) {
+    const tit = `<div style="font-weight:700;margin:14px 0 6px">${esc(b.titulo)}</div>`;
+    if (b.tipo === 'atencao') return tit + `<div style="border:1px solid #e2e8f0;border-radius:12px;background:#fff;padding:6px 14px">${b.itens.map(i => { const n = NIVEL[i.nivel] || NIVEL.info;
+      return `<div style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #f1f5f9;align-items:flex-start"><span style="color:${n[0]};font-size:14px;line-height:20px">${n[2]}</span><span style="font-size:14px;line-height:20px;color:${i.nivel === 'info' ? '#64748b' : '#0f172a'}">${esc(i.texto)}</span></div>`; }).join('')}</div>`;
+    if (b.tipo === 'funil') { const a0 = Math.max(1, b.etapas[0].a), p0 = Math.max(1, b.etapas[0].p);   // cada mês proporcional aos próprios leads
+      return tit + `<div style="border:1px solid #e2e8f0;border-radius:12px;background:#fff;padding:12px 14px">${b.nota ? `<div style="font-size:12px;color:#64748b;margin-bottom:8px">${esc(b.nota)}</div>` : ''}
+        ${b.etapas.map((e, i) => { const pa = i && b.etapas[i - 1].a ? Math.round(e.a * 100 / b.etapas[i - 1].a) : null, pp = i && b.etapas[i - 1].p ? Math.round(e.p * 100 / b.etapas[i - 1].p) : null;
+          return `<div style="display:grid;grid-template-columns:110px 1fr 1fr;gap:10px;align-items:center;margin:5px 0"><div style="font-size:13px;color:#334155">${esc(e.rotulo)}${pa != null ? `<div style="font-size:11px;color:#64748b">${pa}% · ${esc(nomeMes(R.mes_ant))} ${pp == null ? '—' : pp + '%'}</div>` : ''}</div>
+            <div><div style="height:16px;border-radius:4px;background:#0f766e;width:${Math.max(2, e.a * 100 / a0)}%"></div><div style="font-size:12px;font-weight:600">${e.a} <span style="font-weight:400;color:#94a3b8">${esc(nomeMes(R.mes))}</span></div></div>
+            <div><div style="height:16px;border-radius:4px;background:#cbd5e1;width:${Math.max(2, e.p * 100 / p0)}%"></div><div style="font-size:12px;color:#475569">${e.p} <span style="color:#94a3b8">${esc(nomeMes(R.mes_ant))}</span></div></div></div>`; }).join('')}</div>`; }
+    if (b.tipo === 'tabela') return tit + `${b.nota ? `<div style="font-size:12px;color:#64748b;margin:-2px 0 6px">${esc(b.nota)}</div>` : ''}<div style="overflow:auto;border:1px solid #e2e8f0;border-radius:12px;background:#fff">
+      <table style="border-collapse:collapse;width:${b.colunas.length > 4 ? '100%' : 'auto'};min-width:min(100%,560px);font-size:13px"><thead><tr><th style="text-align:left;padding:7px 8px;border-bottom:1px solid #e2e8f0;color:#64748b;font-weight:600"></th>${b.colunas.map(c => `<th style="text-align:right;padding:7px 8px;border-bottom:1px solid #e2e8f0;color:#64748b;font-weight:600;white-space:nowrap">${esc(c.rotulo)}</th>`).join('')}</tr></thead>
+      <tbody>${b.linhas.map(l => `<tr style="${l.destaque ? 'background:#f0fdfa' : ''}"><td style="padding:6px 8px;border-bottom:1px solid #f1f5f9;min-width:150px;${l.destaque ? 'font-weight:700' : ''}">${esc(l.nome)}</td>${b.colunas.map(c => celHtml(l.cel[c.k])).join('')}</tr>`).join('')}</tbody></table></div>`;
+    return tit + `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">${(b.itens || []).map(it => cardKpi(it, R)).join('')}</div>`;
+  }
   function render() {
     const el = document.getElementById('pa-root'); if (!el || !S) return;
     const adm = ehAdmin(), R = S.retrato && S.retrato.dados;
@@ -104,8 +125,7 @@
         ${adm ? (S.envio ? `<span style="align-self:center;font-size:12px;color:#047857">✓ Aprovada e enviada aos participantes em ${new Date(S.envio.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span><button class="btn btn-o" onclick="PautaAuto.aprovarEnviar(this,true)">Reenviar</button>`
           : `<button class="btn btn-p" onclick="PautaAuto.aprovarEnviar(this)" title="Manda a pauta, os números e a notícia aprovada por e-mail a todos os participantes da reunião">✓ Aprovar e enviar aos participantes</button>`) : ''}</div></div>
       <div style="font-size:12px;color:#64748b;margin:-6px 0 12px">${S.retrato ? `Números de ${new Date(S.retrato.gerado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${R.fracao_mes}% do mês (dias úteis)${R.mes_ant ? ' · ' + legendaMeses(R) : ''}` : 'Ainda sem números para esta reunião — a rotina roda nos dias úteis às 6h' + (adm ? ' (ou clique em ⟳ Atualizar números)' : '') + '.'}</div>
-      ${R ? R.blocos.map(b => `<div style="font-weight:700;margin:10px 0 6px">${esc(b.titulo)}</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">${b.itens.map(it => cardKpi(it, R)).join('')}</div>`).join('') : ''}
+      ${R ? R.blocos.map(b => blocoHtml(b, R)).join('') : ''}
       ${adm ? `<div style="font-weight:700;margin:18px 0 6px">Sugestões para a pauta <span style="font-weight:400;color:#64748b">(${pend.length} para decidir)</span></div>
         ${pend.length ? pend.map(s => sug(s, `<button class="btn btn-p bsm" onclick="PautaAuto.decidir(${s.id},'aprovada')">✓ Aprovar</button><button class="btn btn-o bsm" onclick="PautaAuto.decidir(${s.id},'recusada')">✕</button>`)).join('') : '<div style="font-size:13px;color:#64748b">Nenhuma sugestão nova.</div>'}` : ''}
       <div style="font-weight:700;margin:18px 0 6px">Na apresentação <span style="font-weight:400;color:#64748b">(${apr.length} aprovada(s))</span></div>
@@ -231,10 +251,33 @@
     const part = (PAUTA_PARTICIPANTES[S.tipo] || []).join(' · ');
     L.push(`<div class="pa-capa"><div class="pa-marca">Nova São Paulo</div><h1>${esc(R ? R.titulo : (S.cfg.lb || ''))}</h1>
       <div class="pa-sub">${diaSemana(S.dia)}, ${br(S.dia)}</div><div class="pa-part">${esc(part)}</div></div>`);
-    if (R) R.blocos.forEach(b => L.push(`<h2>Retrato do mês · ${esc(b.titulo)}</h2><div class="pa-sub2">${R.fracao_mes}% do mês percorrido (dias úteis)${R.mes_ant ? ' · ' + esc(legendaMeses(R)) : ''}</div>
-      <div class="pa-grid">${b.itens.map(it => { const c = CORES[it.cor]; return `<div class="pa-kpi" style="${c ? `border-color:${c[0]}` : ''}"><div class="pa-kl">${esc(it.rotulo)}</div>
+    const kpiSl = it => { const c = CORES[it.cor]; return `<div class="pa-kpi" style="${c ? `border-color:${c[0]}` : ''}"><div class="pa-kl">${esc(it.rotulo)}</div>
         <div style="display:flex;align-items:baseline;gap:16px;flex-wrap:wrap"><div class="pa-kv" style="${c ? `color:${c[0] === '#047857' ? '#34d399' : c[0] === '#b45309' ? '#fbbf24' : '#f87171'}` : ''}">${esc(it.valor)}${it.ant != null ? ` <span class="pa-km">${esc(nomeMes(R.mes))}</span>` : ''}</div>
-        ${it.ant != null ? `<div class="pa-ka">${esc(it.ant)} <span class="pa-km">${esc(nomeMes(R.mes_ant))}</span></div>` : ''}</div>${it.meta ? `<div class="pa-km">${esc(it.meta)}</div>` : ''}${it.ritmo ? `<div class="pa-km">${esc(it.ritmo)}</div>` : ''}${it.nota ? `<div class="pa-km">${esc(it.nota)}</div>` : ''}</div>`; }).join('')}</div>`));
+        ${it.ant != null ? `<div class="pa-ka">${esc(it.ant)} <span class="pa-km">${esc(nomeMes(R.mes_ant))}</span></div>` : ''}</div>${it.meta ? `<div class="pa-km">${esc(it.meta)}</div>` : ''}${it.ritmo ? `<div class="pa-km">${esc(it.ritmo)}</div>` : ''}${it.nota ? `<div class="pa-km">${esc(it.nota)}</div>` : ''}</div>`; };
+    const COR_SL = { vermelho: '#f87171', amarelo: '#fbbf24', verde: '#34d399', info: '#94a3b8' };
+    const sub = `<div class="pa-sub2">${R ? R.fracao_mes : ''}% do mês percorrido (dias úteis)${R && R.mes_ant ? ' · ' + esc(legendaMeses(R)) : ''}</div>`;
+    if (R) R.blocos.forEach(b => {
+      if (b.tipo === 'atencao') {
+        const imp = b.itens.filter(i => i.nivel !== 'verde' && i.nivel !== 'info'), bom = b.itens.filter(i => i.nivel === 'verde');
+        for (let i = 0; i < Math.max(1, imp.length); i += 5) L.push(`<div class="pa-tag" style="background:#450a0a;color:#fca5a5">Pontos de atenção</div><h2>${esc(b.titulo.replace(/ — pontos de atenção$/, ''))}</h2>
+          <ul class="pa-at">${imp.slice(i, i + 5).map(x => `<li><span style="color:${COR_SL[x.nivel]}">●</span>${esc(x.texto)}</li>`).join('') || '<li><span style="color:#34d399">●</span>Nada fora do esperado.</li>'}</ul>`);
+        if (bom.length) L.push(`<div class="pa-tag">Destaques</div><h2>${esc(b.titulo.replace(/ — pontos de atenção$/, ''))}</h2><ul class="pa-at">${bom.map(x => `<li><span style="color:#34d399">★</span>${esc(x.texto)}</li>`).join('')}</ul>`);
+        return;
+      }
+      if (b.tipo === 'funil') { const a0 = Math.max(1, b.etapas[0].a), p0 = Math.max(1, b.etapas[0].p);   // cada mês proporcional aos próprios leads
+        L.push(`<h2>${esc(b.titulo)}</h2>${sub}<div class="pa-funil">${b.etapas.map((e, i) => { const pa = i && b.etapas[i - 1].a ? Math.round(e.a * 100 / b.etapas[i - 1].a) + '%' : '', pp = i && b.etapas[i - 1].p ? Math.round(e.p * 100 / b.etapas[i - 1].p) + '%' : '';
+          return `<div class="pa-fl"><div class="pa-fr">${esc(e.rotulo)}<span>${pa || '—'}${pp ? ' · ' + esc(nomeMes(R.mes_ant)) + ' ' + pp : ''}</span></div><div><div class="pa-fb" style="width:${Math.max(1, e.a * 100 / a0)}%"></div><b>${e.a}</b> <span class="pa-km">${esc(nomeMes(R.mes))}</span></div>
+            <div><div class="pa-fb pa-fp" style="width:${Math.max(1, e.p * 100 / p0)}%"></div><b class="pa-ka">${e.p}</b> <span class="pa-km">${esc(nomeMes(R.mes_ant))}</span></div></div>`; }).join('')}</div>`);
+        return;
+      }
+      if (b.tipo === 'tabela') {
+        for (let i = 0; i < Math.max(1, b.linhas.length); i += 9) L.push(`<h2>${esc(b.titulo)}${b.linhas.length > 9 ? ` <span class="pa-km">(${i / 9 + 1}/${Math.ceil(b.linhas.length / 9)})</span>` : ''}</h2>${b.nota ? `<div class="pa-sub2">${esc(b.nota)}</div>` : ''}
+          <table class="pa-tab"><thead><tr><th></th>${b.colunas.map(c => `<th>${esc(c.rotulo)}</th>`).join('')}</tr></thead><tbody>${b.linhas.slice(i, i + 9).map(l => `<tr class="${l.destaque ? 'pa-dest' : ''}"><td>${esc(l.nome)}</td>${b.colunas.map(c => { const x = l.cel[c.k] || {};
+            return `<td style="${x.cor ? `color:${COR_SL[x.cor]}` : ''}">${esc(x.v == null ? '—' : x.v)}${x.ant != null ? `<small>${esc(x.ant)}</small>` : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`);
+        return;
+      }
+      L.push(`<h2>Retrato do mês · ${esc(b.titulo)}</h2>${sub}<div class="pa-grid">${(b.itens || []).map(kpiSl).join('')}</div>`);
+    });
     apr.filter(s => s.tipo === 'dado').forEach(s => {
       const d = s.dados || {}, serie = Array.isArray(d.serie) ? d.serie : null, lista = Array.isArray(d.lista) ? d.lista : null;
       const mx = serie ? Math.max(1, ...serie.map(x => x.v), d.meta || 0) : 1;
@@ -269,6 +312,13 @@
         #pa-show .pa-barras{position:relative;display:flex;gap:28px;align-items:flex-end;height:38vh;margin-top:24px;border-bottom:1px solid #334155;max-width:720px}
         #pa-show .pa-b{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center} #pa-show .pa-bv{width:70%;background:linear-gradient(#34d399,#0f766e);border-radius:6px 6px 0 0}
         #pa-show .pa-bl{margin-top:6px;color:#94a3b8} #pa-show .pa-meta{position:absolute;left:0;right:0;border-top:2px dashed #fbbf24} #pa-show .pa-meta span{position:absolute;right:0;top:-20px;color:#fbbf24;font-size:12px}
+        #pa-show .pa-at{list-style:none;padding:0;margin:8px 0 0;font-size:clamp(17px,1.7vw,24px);line-height:1.45;max-width:1100px} #pa-show .pa-at li{display:flex;gap:14px;margin:0 0 16px} #pa-show .pa-at li span{flex-shrink:0}
+        #pa-show .pa-funil{max-width:1100px} #pa-show .pa-fl{display:grid;grid-template-columns:200px 1fr 1fr;gap:18px;align-items:center;margin:10px 0}
+        #pa-show .pa-fr{font-size:clamp(16px,1.5vw,21px)} #pa-show .pa-fr span{display:block;color:#94a3b8;font-size:13px}
+        #pa-show .pa-fb{height:22px;border-radius:5px;background:linear-gradient(90deg,#34d399,#0f766e);margin-bottom:4px} #pa-show .pa-fp{background:#475569}
+        #pa-show .pa-tab{border-collapse:collapse;width:100%;font-size:clamp(13px,1.15vw,17px)} #pa-show .pa-tab th{color:#94a3b8;font-weight:500;text-align:right;padding:6px 10px;border-bottom:1px solid #334155}
+        #pa-show .pa-tab td{text-align:right;padding:7px 10px;border-bottom:1px solid #1e293b;font-weight:600;color:#fff} #pa-show .pa-tab td:first-child,#pa-show .pa-tab th:first-child{text-align:left;font-weight:500;color:#e2e8f0}
+        #pa-show .pa-tab small{display:block;font-weight:400;color:#64748b;font-size:.78em} #pa-show .pa-tab tr.pa-dest td{background:rgba(20,184,166,.12)}
         #pa-show .pa-lista{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px} #pa-show .pa-lista span{background:#1e293b;border-radius:8px;padding:6px 10px}
         #pa-show .pa-itens{font-size:clamp(17px,1.8vw,26px);line-height:1.6} #pa-show .pa-itens span{color:#94a3b8;font-size:.8em}
         #pa-show .pa-fonte a{color:#5eead4} #pa-show .pa-enc{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}

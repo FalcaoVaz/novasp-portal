@@ -62,6 +62,8 @@ async function montar(rest, k, dia) {
   const R = ret && ret.dados;
   const td = 'padding:5px 7px;border-bottom:1px solid #f1f5f9;vertical-align:top';
   const cab = R ? `<tr style="background:#f8fafc;font-size:12px;color:#475569"><th style="${td};text-align:left"></th><th style="${td};text-align:left">${esc(nomeMes(R.mes))}${R.ate ? ` <span style="font-weight:400">(até ${esc(brD(R.ate).slice(0, 5))})</span>` : ''}</th><th style="${td};text-align:left">${esc(nomeMes(R.mes_ant))}</th><th style="${td};text-align:left;font-weight:400">observação</th></tr>` : '';
+  // 04/12/2026: pontos de atenção (com nomes) e tabelas por corretor/comparação ficam para a reunião — o e-mail leva só os números da equipe
+  const doEmail = b => b.tipo !== 'atencao' && b.tipo !== 'tabela' && (b.itens || []).length;
   const bloco = b => `<div style="margin:12px 0 4px;font-weight:700">${esc(b.titulo)}</div><table style="border-collapse:collapse;font-size:13px;width:100%">${cab}${b.itens.map(i =>
     `<tr><td style="${td};color:#475569">${esc(i.rotulo)}</td><td style="${td};font-weight:700;color:${COR[i.cor] || '#0f172a'};white-space:nowrap">${esc(i.valor)}</td>
       <td style="${td};color:#334155;white-space:nowrap">${esc(i.ant || '')}</td><td style="${td};color:#64748b;font-size:12px">${esc([i.meta, i.ritmo, i.nota].filter(Boolean).join(' · '))}</td></tr>`).join('')}</table>`;
@@ -70,7 +72,7 @@ async function montar(rest, k, dia) {
     <p>Segue a pauta da <b>${esc(c.titulo)}</b> de ${esc(DIAS[dia.getUTCDay()])}, ${esc(brD(iso(dia)))}, às <b>${c.hora}</b>.</p>
     <h3 style="margin:18px 0 4px">📋 Pauta (${abertos.length})</h3>
     ${abertos.length ? `<ol style="font-size:14px;line-height:1.5">${abertos.map(li).join('')}</ol>` : '<p style="color:#64748b">Sem itens em aberto.</p>'}
-    ${R ? `<h3 style="margin:18px 0 4px">📊 Números</h3>${R.blocos.map(bloco).join('')}` : ''}
+    ${R ? `<h3 style="margin:18px 0 4px">📊 Números</h3>${R.blocos.filter(doEmail).map(bloco).join('')}${R.blocos.some(b => b.tipo === 'atencao' || b.tipo === 'tabela') ? '<p style="font-size:12px;color:#64748b">Pontos de atenção e detalhamento por corretor na apresentação da reunião.</p>' : ''}` : ''}
     ${noticia ? `<h3 style="margin:18px 0 4px">📰 Notícia da quinzena</h3><p style="font-size:14px"><b>${esc(noticia.titulo)}</b><br>${esc(noticia.detalhe)}${noticia.link ? `<br><a href="${esc(noticia.link)}">${esc(noticia.fonte || 'fonte')}</a>` : ''}</p>` : ''}
     <p style="font-size:13px;color:#64748b;margin-top:20px">Pauta e apresentação no portal: <a href="https://novasp.netlify.app/">novasp.netlify.app</a> → Calendar → ${esc(c.pag)}.</p></div>`;
   return { assunto: `Pauta: ${c.titulo} — ${brD(iso(dia)).slice(0, 5)} às ${c.hora}`, html, itens: abertos.length };

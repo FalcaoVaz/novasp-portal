@@ -72,97 +72,200 @@ exports.handler = async (event) => {
   const QUEDA = meta('geral', 'queda_vs_media_pct') || 20;
 
   // ── dados do Intelligence (venda + locação) ──
-  let INT = null;
+  // /api/interno/pauta = números gerais; /api/interno/pauta-producao (2.26, 04/12/2026) = produção da equipe por corretor
+  let INT = null, PR = null;
   const vendasOuLoc = so.some(k => ['vendas', 'locacao', 'adm', 'mkt'].includes(REUNIOES[k].area));
   if (vendasOuLoc) {
-    try {
+    const pedir = async (rota) => {
       const seg = process.env.PAUTA_SECRET || ''; if (seg.length < 32) throw new Error('PAUTA_SECRET não configurado');
       const m = Math.floor(Date.now() / 60000), sig = crypto.createHmac('sha256', seg).update(`pauta|${m}`).digest('hex');
-      const r = await fetch((process.env.INTEL_URL || 'https://nspintel.netlify.app') + '/api/interno/pauta', { method: 'POST', headers: { 'x-pauta': `${m}.${sig}`, 'Content-Type': 'application/json' }, body: '{}' });
-      if (!r.ok) throw new Error('Intelligence HTTP ' + r.status);
-      INT = await r.json();
-    } catch (e) { log.push('intelligence: ' + e.message); }
+      const r = await fetch((process.env.INTEL_URL || 'https://nspintel.netlify.app') + rota, { method: 'POST', headers: { 'x-pauta': `${m}.${sig}`, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    };
+    const prodTb = so.some(k => ['vendas', 'locacao'].includes(REUNIOES[k].area));
+    [INT, PR] = await Promise.all([
+      pedir('/api/interno/pauta').catch(e => { log.push('intelligence: ' + e.message); return null; }),
+      prodTb ? pedir('/api/interno/pauta-producao').catch(e => { log.push('intelligence produção: ' + e.message); return null; }) : null,
+    ]);
   }
   const atend = (eq, mes, fin) => (INT ? INT.atendimento : []).filter(x => (!eq || x.equipe === eq) && x.mes === mes && (!fin || x.finalidade === fin))
     .reduce((s, x) => ({ leads: s.leads + x.leads, visitas: s.visitas + x.visitas, propostas: s.propostas + x.propostas, fechamentos: s.fechamentos + x.fechamentos }), { leads: 0, visitas: 0, propostas: 0, fechamentos: 0 });
   const negs = (eq, mes, fin) => (INT ? INT.negocios : []).filter(x => x.equipe === eq && x.mes === mes && x.finalidade === fin).reduce((s, x) => ({ n: s.n + x.negocios, vgv: s.vgv + x.vgv }), { n: 0, vgv: 0 });
   const media3 = (f) => { const v = [1, 2, 3].map(i => f(mesAdd(mA, -i))); return v.reduce((a, b) => a + b, 0) / 3; };
 
-  // ── produção da equipe pelo PAINEL DA EQUIPE do site (Área do Corretor → Equipe) — 04/12/2026 ──
-  // Mesmas contas que gerentes e corretores veem no painel: leads, tempo de resposta (mediana em horário comercial, seg–sex 8–18h),
-  // sem resposta, descartados, visitas realizadas, propostas, negócios, follow-ups, captações. Rota do site
-  // POST /api/interno/pauta-equipes (assinatura HMAC do minuto com PAUTA_SECRET, igual à do Intelligence).
-  let SITE = null;
-  if (so.some(k => ['vendas', 'locacao'].includes(REUNIOES[k].area))) {
-    try {
-      const seg = process.env.PAUTA_SECRET || ''; if (seg.length < 32) throw new Error('PAUTA_SECRET não configurado');
-      const m = Math.floor(Date.now() / 60000), sig = crypto.createHmac('sha256', seg).update(`pauta|${m}`).digest('hex');
-      const r = await fetch((process.env.SITE_URL || 'https://www.novasaopaulo.com.br') + '/api/interno/pauta-equipes', { method: 'POST',
-        headers: { 'x-pauta': `${m}.${sig}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ meses: [mP, mA] }), signal: AbortSignal.timeout(60000) });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      SITE = await r.json(); if (!Array.isArray(SITE.equipes)) throw new Error('resposta sem equipes');
-    } catch (e) { SITE = null; log.push('painel do site: ' + e.message); }
-  }
-  const semAc = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-  const palavras = t => semAc(t).replace(/\bequipe\b/g, ' ').split(/[^a-z0-9]+/).filter(w => w.length > 3);
-  const eqSite = (nome, fin) => {
-    const l = (SITE.equipes || []), w = palavras(nome);
-    const ok = e => { const we = palavras(e.nome); return w.length && w.every(x => we.includes(x)); };
-    const qq = e => { const we = palavras(e.nome); return w.some(x => we.includes(x)); };
-    const f = l.filter(e => !fin || (e.finalidade || 'venda') === fin);
-    return f.find(ok) || l.find(ok) || f.find(qq) || l.find(qq) || null;
-  };
-  const fmtMin = m => m == null || m === '' ? '—' : m < 60 ? `${Math.round(m)} min` : `${(m / 60).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} h`;
-  const pc = (a, b) => b ? `${Math.round(a * 100 / b)}%` : '—';
-  function producao(nomeEq, fin, area) {
-    const titulo = `${nomeEq} — produção da equipe (painel do site)`;
-    if (!SITE) return { blocos: [{ titulo, itens: [{ rotulo: 'Painel da equipe do site indisponível agora', valor: '—' }] }], sug: [] };
-    const e = eqSite(nomeEq, fin);
-    if (!e) return { blocos: [{ titulo, itens: [{ rotulo: 'Equipe não encontrada no painel do site', valor: '—' }] }], sug: [] };
-    const A = (e.meses || {})[mA] || {}, P = (e.meses || {})[mP] || {}, tA = A.total || {}, tP = P.total || {};
-    const n = (o, k) => Number(o[k] || 0);
-    const limResp = meta(area, 'tempo_resposta_min') || 30;
-    const corResp = v => v == null ? '' : v <= limResp ? 'verde' : v <= limResp * 2 ? 'amarelo' : 'vermelho';
-    const funil = t => `lead→visita ${pc(n(t, 'visitas'), n(t, 'leads'))} · visita→proposta ${pc(n(t, 'propostas'), n(t, 'visitas'))} · proposta→negócio ${pc(n(t, 'negocios'), n(t, 'propostas'))}`;
-    const vgvTxt = t => n(t, 'vgv') ? ` · ${R$(n(t, 'vgv'))}` : '';
-    const blocos = [{ titulo, itens: [
-      { rotulo: 'Leads recebidos', valor: String(n(tA, 'leads')), ant: String(n(tP, 'leads')), nota: `descartados: ${n(tA, 'descartados')} (${nomeMes(mP)}: ${n(tP, 'descartados')})` },
-      { rotulo: 'Tempo de resposta (mediana, horário comercial)', valor: fmtMin(tA.resp_mediana), ant: fmtMin(tP.resp_mediana), meta: `até ${limResp} min`, cor: corResp(tA.resp_mediana) },
-      { rotulo: 'Leads sem resposta', valor: String(n(tA, 'sem_resposta')), ant: String(n(tP, 'sem_resposta')), nota: `${pc(n(tA, 'sem_resposta'), n(tA, 'leads'))} dos leads do mês`, cor: n(tA, 'sem_resposta') ? 'vermelho' : 'verde' },
-      { rotulo: 'Visitas realizadas', valor: String(n(tA, 'visitas')), ant: String(n(tP, 'visitas')), nota: n(tA, 'visitas_ag') ? `${n(tA, 'visitas_ag')} agendadas que passaram sem baixa no Imoview` : '', cor: n(tA, 'visitas_ag') ? 'amarelo' : '' },
-      { rotulo: 'Propostas', valor: String(n(tA, 'propostas')), ant: String(n(tP, 'propostas')) },
-      { rotulo: 'Negócios', valor: n(tA, 'negocios') + vgvTxt(tA), ant: n(tP, 'negocios') + vgvTxt(tP) },
-      { rotulo: 'Funil do mês', valor: pc(n(tA, 'visitas'), n(tA, 'leads')) + ' viram visita', ant: pc(n(tP, 'visitas'), n(tP, 'leads')), nota: funil(tA) },
-      { rotulo: 'Follow-ups (interações no Imoview)', valor: String(n(tA, 'followups')), ant: String(n(tP, 'followups')) },
-      { rotulo: 'Captações (painel)', valor: String(n(tA, 'captacoes')), ant: String(n(tP, 'captacoes')), nota: `${n(tA, 'exclusivas')} com exclusividade · carteira ${n(tA, 'carteira')} imóveis, ${n(tA, 'sem_foto')} sem foto` },
-    ].filter(Boolean) }];
-    // por corretor: mês atual × anterior
-    const porCod = new Map();
-    for (const [k, M] of [['a', A], ['p', P]]) for (const c of (M.corretores || [])) { const x = porCod.get(c.codigo) || { codigo: c.codigo, nome: c.nome }; x[k] = c; porCod.set(c.codigo, x); }
-    const intC = new Map(((INT && INT.corretores) || []).map(c => [Number(c.codigo), c]));
-    const linha = c => c ? `${n(c, 'leads')} leads · ${n(c, 'visitas')} vis. · ${n(c, 'propostas')} prop. · ${n(c, 'negocios')} neg.` : '—';
-    const lista = [...porCod.values()].sort((x, y) => n(y.a || {}, 'leads') - n(x.a || {}, 'leads') || String(x.nome).localeCompare(String(y.nome)));
-    if (lista.length) blocos.push({ titulo: `${nomeEq} — por corretor`, itens: lista.map(x => {
-      const a = x.a || {}, ic = intC.get(Number(x.codigo));
-      const capt = ic ? (fin === 'locacao' ? ic.mes_atual.locacao_area : ic.mes_atual.venda_area + ic.mes_atual.locacao_area) : null;
-      return { rotulo: x.nome, valor: linha(x.a), ant: linha(x.p),
-        nota: [`resposta ${fmtMin(a.resp_mediana)}`, n(a, 'sem_resposta') ? `${n(a, 'sem_resposta')} sem resposta` : '', `${n(a, 'followups')} follow-ups`,
-          capt != null ? `${capt} captações na área` : `${n(a, 'captacoes')} captações`].filter(Boolean).join(' · '),
-        cor: n(a, 'sem_resposta') ? 'vermelho' : a.resp_mediana != null && a.resp_mediana > limResp * 2 ? 'amarelo' : '' };
-    }) });
-    // sugestões
-    const sug = [];
-    const semResp = lista.filter(x => n(x.a || {}, 'sem_resposta') > 0);
-    if (semResp.length) sug.push({ chave: `sem_resposta|${nomeEq}|${mA}`, gravidade: 3, titulo: `${n(tA, 'sem_resposta')} leads sem resposta na ${nomeEq}`,
-      detalhe: semResp.sort((x, y) => n(y.a, 'sem_resposta') - n(x.a, 'sem_resposta')).map(x => `${x.nome} (${n(x.a, 'sem_resposta')})`).join(' · ') + '. Lista no painel da equipe do site.',
-      dados: { valor: n(tA, 'sem_resposta'), meta: 0, pior: 'maior' } });
-    if (tA.resp_mediana != null && tA.resp_mediana > limResp && n(tA, 'leads') >= 10) sug.push({ chave: `tempo_resposta|${nomeEq}|${mA}`, gravidade: tA.resp_mediana > limResp * 2 ? 3 : 2,
-      titulo: `Tempo de resposta da ${nomeEq}: ${fmtMin(tA.resp_mediana)} (meta ${limResp} min)`,
-      detalhe: `Mediana em horário comercial · ${nomeMes(mP)}: ${fmtMin(tP.resp_mediana)}. Mais lentos: ` + lista.filter(x => x.a && x.a.resp_mediana != null && n(x.a, 'leads') >= 3).sort((x, y) => y.a.resp_mediana - x.a.resp_mediana).slice(0, 3).map(x => `${x.nome} (${fmtMin(x.a.resp_mediana)})`).join(' · '),
-      dados: { valor: tA.resp_mediana, meta: limResp, pior: 'maior' } });
-    if (n(tA, 'visitas_ag') >= 3) sug.push({ chave: `visita_sem_baixa|${nomeEq}|${mA}`, gravidade: 2, titulo: `${n(tA, 'visitas_ag')} visitas da ${nomeEq} sem baixa no Imoview`,
-      detalhe: 'Agendadas com data que já passou e ainda sem "Realizado" ou "Cancelado": a visita não entra na produção do corretor.', dados: { valor: n(tA, 'visitas_ag'), meta: 0, pior: 'maior' } });
-    return { blocos, sug };
+  // ── PRODUÇÃO DA EQUIPE (04/12/2026) — reuniões de vendas (1:1 com o gerente) e de locação ──
+  // A reunião é o Rodrigo chamando a atenção do gerente: o retrato abre com PONTOS DE ATENÇÃO (com nomes e números) e DESTAQUES,
+  // depois o funil, o atendimento ao lead, visitas, comparação com as outras equipes, canais, por corretor e carteira.
+  // Fonte: Intelligence /api/interno/pauta-producao (atendimentos e visitas do Imoview, negócios oficiais, Farol). Mês atual × anterior.
+  const fmtMin = m => m == null || m === '' ? '—' : m < 60 ? `${Math.round(m)} min` : m < 600 ? `${(m / 60).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} h` : `${Math.round(m / 60)} h`;
+  const pc = (a, b) => b ? Math.round(a * 100 / b) + '%' : '—';
+  const ehSistema = nome => /^imoview$/i.test(String(nome || '').trim());   // conta genérica do Imoview: lead que não foi para nenhum corretor
+  const nomeCor = cod => { const n = PR && (PR.nomes || []).find(x => String(x.codigo) === String(cod)); return n ? (ehSistema(n.nome) ? 'Conta "imoview" (sem corretor)' : n.nome) : (cod ? 'cód. ' + cod : 'sem corretor'); };
+  const primeiro = t => String(t || '').split(/\s+/).slice(0, 2).join(' ');
+  const somar = (lista, campos) => lista.reduce((t, x) => { campos.forEach(c => { t[c] = (t[c] || 0) + (Number(x[c]) || 0); }); return t; }, {});
+  const CF = ['leads', 'descartados', 'com_visita', 'com_proposta', 'negocios', 'respondidos', 'resp_15', 'resp_60', 'sem_resposta', 'repique', 'quentes'];
+  const eqMes = (eq, fin, mes) => { const r = PR ? (PR.equipes || []).find(x => x.equipe === eq && x.finalidade === fin && x.mes === mes) : null; return r || { leads: 0 }; };
+  function producao(eq, fin, area, comparar = true) {
+    const vazio = { atencao: null, blocos: [], sug: [] };
+    if (!PR) return { ...vazio, blocos: [{ titulo: `${eq} — produção da equipe`, itens: [{ rotulo: 'Números da produção indisponíveis agora (Intelligence)', valor: '—' }] }] };
+    const TR = !!PR.tem_resposta, limResp = meta(area, 'tempo_resposta_min') || 30;
+    const tA = eqMes(eq, fin, mA), tP = eqMes(eq, fin, mP), n = (o, k) => Number((o || {})[k] || 0);
+    // por corretor
+    const cods = new Set();
+    const fun = mes => { const m = new Map(); (PR.funil || []).filter(x => x.equipe === eq && x.finalidade === fin && x.mes === mes).forEach(x => { m.set(String(x.codigo), x); cods.add(String(x.codigo)); }); return m; };
+    const fA = fun(mA), fP = fun(mP);
+    const vis = mes => { const m = new Map(); (PR.visitas || []).filter(x => x.equipe === eq && x.finalidade === fin && x.mes === mes).forEach(x => { const k = String(x.codigo); const o = m.get(k) || {}; ['realizadas', 'sem_baixa', 'agendadas'].forEach(c => o[c] = (o[c] || 0) + n(x, c)); m.set(k, o); cods.add(k); }); return m; };
+    const vA = vis(mA), vP = vis(mP);
+    const visT = (m) => somar([...m.values()], ['realizadas', 'sem_baixa', 'agendadas']);
+    const vTA = visT(vA), vTP = visT(vP);
+    const vis3 = media3(mes => visT(vis(mes)).realizadas);
+    const par = new Map(); (PR.parados || []).filter(x => x.equipe === eq && x.finalidade === fin).forEach(x => { par.set(String(x.codigo), x); cods.add(String(x.codigo)); });
+    const parT = somar([...par.values()], ['em_atendimento', 'parados_7', 'parados_15', 'quentes_parados']);
+    const cartL = (PR.carteira || []).filter(x => x.finalidade === fin && (fin === 'locacao' ? true : x.equipe === eq));
+    const cart = new Map(); cartL.filter(x => x.equipe === eq).forEach(x => cart.set(String(x.codigo), x));
+    const cartT = somar(cartL, ['ativos', 'destacar', 'ajustar_preco', 'melhorar_anuncio', 'rever_tudo', 'conferir', 'sem_lead_60']);
+    const negL = mes => (PR.negocios || []).filter(x => x.equipe === eq && x.finalidade === fin && x.mes === mes);
+    const ngA = negL(mA), ngP = negL(mP), ngT = l => somar(l, ['negocios', 'vgv']);
+    const capt = new Map(((INT && INT.corretores) || []).filter(c => c.equipe === eq).map(c => [String(c.codigo), c]));
+    const captDe = (c, k) => !c ? 0 : fin === 'locacao' ? c[k].locacao_area + 0 : c[k].venda_area + c[k].locacao_area;
+    const lead3 = media3(mes => n(eqMes(eq, fin, mes), 'leads')), conv3 = media3(mes => { const t = eqMes(eq, fin, mes); return t.leads ? t.com_visita / t.leads : 0; });
+    // equipes de comparação (vendas)
+    const outras = fin === 'venda' ? EQUIPES_VENDA.filter(e => e !== eq) : [];
+    const media = (f) => { const v = outras.map(f).filter(x => x != null && Number.isFinite(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+
+    const linhas = [...cods].filter(k => k && k !== 'null').map(k => {
+      const a = fA.get(k) || {}, p = fP.get(k) || {}, va = vA.get(k) || {}, vp = vP.get(k) || {}, pa = par.get(k) || {}, ca = cart.get(k) || {}, cc = capt.get(k);
+      const nm = (PR.nomes || []).find(z => String(z.codigo) === k);
+      return { k, nome: nomeCor(k), sist: !!(nm && ehSistema(nm.nome)), a, p, va, vp, pa, ca, captA: cc ? captDe(cc, 'mes_atual') : null, captP: cc ? captDe(cc, 'mes_anterior') : null };
+    }).filter(x => n(x.a, 'leads') || n(x.p, 'leads') || n(x.va, 'realizadas') || n(x.pa, 'em_atendimento') || x.captA)
+      .sort((x, y) => n(y.a, 'leads') - n(x.a, 'leads') || n(y.p, 'leads') - n(x.p, 'leads'));
+    const lista = (arr, f, max = 5) => arr.slice(0, max).map(f).join(', ') + (arr.length > max ? ` e mais ${arr.length - max}` : '');
+
+    // ── PONTOS DE ATENÇÃO e DESTAQUES ──
+    const at = [], sug = [];
+    const ponto = (nivel, texto, s) => { at.push({ nivel, texto }); if (s) sug.push(s); };
+    if (TR && n(tA, 'sem_resposta')) { const q = linhas.filter(x => n(x.a, 'sem_resposta')).sort((x, y) => n(y.a, 'sem_resposta') - n(x.a, 'sem_resposta'));
+      ponto('vermelho', `${n(tA, 'sem_resposta')} leads do mês SEM NENHUMA RESPOSTA: ${lista(q, x => `${primeiro(x.nome)} (${n(x.a, 'sem_resposta')})`)}`,
+        { chave: `sem_resposta|${eq}|${mA}`, gravidade: 3, titulo: `${n(tA, 'sem_resposta')} leads sem resposta na ${eq}`, detalhe: q.map(x => `${x.nome} (${n(x.a, 'sem_resposta')})`).join(' · '), dados: { valor: n(tA, 'sem_resposta'), meta: 0, pior: 'maior', lista: q.map(x => ({ nome: x.nome, v: n(x.a, 'sem_resposta') })) } }); }
+    if (TR && tA.resp_mediana != null && tA.resp_mediana > limResp && n(tA, 'leads') >= 10) { const q = linhas.filter(x => x.a.resp_mediana != null && n(x.a, 'leads') >= 3 && x.a.resp_mediana > limResp).sort((x, y) => y.a.resp_mediana - x.a.resp_mediana);
+      ponto(tA.resp_mediana > limResp * 2 ? 'vermelho' : 'amarelo', `Tempo de resposta ${fmtMin(tA.resp_mediana)} (meta ${limResp} min, horário comercial)${tP.resp_mediana != null ? ` · ${nomeMes(mP)}: ${fmtMin(tP.resp_mediana)}` : ''}. Mais lentos: ${lista(q, x => `${primeiro(x.nome)} ${fmtMin(x.a.resp_mediana)}`, 4)}`,
+        { chave: `tempo_resposta|${eq}|${mA}`, gravidade: tA.resp_mediana > limResp * 2 ? 3 : 2, titulo: `Tempo de resposta da ${eq}: ${fmtMin(tA.resp_mediana)} (meta ${limResp} min)`, detalhe: q.map(x => `${x.nome} (${fmtMin(x.a.resp_mediana)})`).join(' · '), dados: { valor: tA.resp_mediana, meta: limResp, pior: 'maior' } }); }
+    if (TR && n(parT, 'quentes_parados')) { const q = linhas.filter(x => n(x.pa, 'quentes_parados')).sort((x, y) => n(y.pa, 'quentes_parados') - n(x.pa, 'quentes_parados'));
+      ponto('vermelho', `${n(parT, 'quentes_parados')} clientes QUENTES sem contato há 3+ dias: ${lista(q, x => `${primeiro(x.nome)} (${n(x.pa, 'quentes_parados')})`)}`); }
+    if (TR && n(parT, 'parados_7')) { const q = linhas.filter(x => n(x.pa, 'parados_7')).sort((x, y) => n(y.pa, 'parados_7') - n(x.pa, 'parados_7'));
+      ponto(n(parT, 'parados_7') > n(parT, 'em_atendimento') / 3 ? 'vermelho' : 'amarelo', `${n(parT, 'parados_7')} de ${n(parT, 'em_atendimento')} atendimentos em aberto sem interação há 7+ dias (${n(parT, 'parados_15')} há 15+): ${lista(q, x => `${primeiro(x.nome)} (${n(x.pa, 'parados_7')})`)}`,
+        { chave: `parados|${eq}|${iso(segunda(hoje))}`, gravidade: 2, titulo: `${n(parT, 'parados_7')} atendimentos da ${eq} parados há mais de 7 dias`, detalhe: q.map(x => `${x.nome} (${n(x.pa, 'parados_7')})`).join(' · '), dados: { valor: n(parT, 'parados_7'), meta: 0, pior: 'maior' } }); }
+    if (vTA.sem_baixa) { const q = linhas.filter(x => n(x.va, 'sem_baixa')).sort((x, y) => n(y.va, 'sem_baixa') - n(x.va, 'sem_baixa'));
+      ponto('amarelo', `${vTA.sem_baixa} visitas com data passada e sem baixa no Imoview (não contam como realizadas${vTP.sem_baixa ? `; em ${nomeMes(mP)} ficaram ${vTP.sem_baixa}` : ''}): ${lista(q, x => `${primeiro(x.nome)} (${n(x.va, 'sem_baixa')})`)}`,
+        vTA.sem_baixa >= 3 ? { chave: `visita_sem_baixa|${eq}|${mA}`, gravidade: 2, titulo: `${vTA.sem_baixa} visitas da ${eq} sem baixa no Imoview`, detalhe: q.map(x => `${x.nome} (${n(x.va, 'sem_baixa')})`).join(' · '), dados: { valor: vTA.sem_baixa, meta: 0, pior: 'maior' } } : null); }
+    const convA = tA.leads ? tA.com_visita / tA.leads : null, convP = tP.leads ? tP.com_visita / tP.leads : null;
+    const convOut = media(e => { const t = eqMes(e, fin, mP); return t.leads >= 20 ? t.com_visita / t.leads : null; });
+    if (fin === 'venda' && convOut && convP != null && tP.leads >= 30 && convP < convOut * 0.8) ponto('amarelo', `Em ${nomeMes(mP)}, ${pc(tP.com_visita, tP.leads)} dos leads viraram visita; nas outras equipes, ${Math.round(convOut * 100)}%`);
+    if (fin === 'locacao' && conv3 && convA != null && !cedo && tA.leads >= 30 && convA < conv3 * 0.8) ponto('amarelo', `Só ${pc(tA.com_visita, tA.leads)} dos leads do mês viraram visita (média dos 3 meses: ${Math.round(conv3 * 100)}%)`);
+    const sist = linhas.find(x => x.sist);
+    if (sist && (n(sist.a, 'leads') || n(sist.p, 'leads') || n(sist.pa, 'em_atendimento'))) ponto('vermelho', `${n(sist.a, 'leads')} leads do mês (${nomeMes(mP)}: ${n(sist.p, 'leads')}) ficaram na conta "imoview", sem corretor${n(sist.pa, 'em_atendimento') ? ` · ${n(sist.pa, 'em_atendimento')} ainda em aberto nela` : ''}`,
+      { chave: `conta_imoview|${eq}|${mA}`, gravidade: 3, titulo: `Leads da ${eq} parados na conta "imoview", sem corretor`, detalhe: `${n(sist.a, 'leads')} no mês atual e ${n(sist.p, 'leads')} em ${nomeMes(mP)}. Distribuir para um corretor no Imoview.`, dados: { valor: n(sist.a, 'leads') + n(sist.p, 'leads'), meta: 0, pior: 'maior' } });
+    const corrs = linhas.filter(x => !x.sist);
+    const semVisita = corrs.filter(x => n(x.p, 'leads') >= 10 && !n(x.p, 'com_visita'));
+    if (semVisita.length) ponto('amarelo', `Receberam 10+ leads em ${nomeMes(mP)} e não levaram nenhum à visita: ${lista(semVisita, x => `${primeiro(x.nome)} (${n(x.p, 'leads')} leads)`)}`);
+    const descarte = corrs.filter(x => n(x.p, 'leads') >= 10 && n(x.p, 'descartados') / n(x.p, 'leads') > 0.6);
+    if (descarte.length) ponto('amarelo', `Descartaram mais de 60% dos leads em ${nomeMes(mP)}: ${lista(descarte, x => `${primeiro(x.nome)} (${pc(n(x.p, 'descartados'), n(x.p, 'leads'))})`)}`);
+    if (TR && n(tA, 'repique')) ponto('amarelo', `${n(tA, 'repique')} leads do mês voltaram para a piscina (repique) por falta de atendimento`);
+    if (fin === 'venda') { const metaCapt = meta('vendas', 'captacoes_mes') || 5; const q = linhas.filter(x => x.captP != null && x.captP < metaCapt).sort((x, y) => x.captP - y.captP);
+      if (q.length) ponto('amarelo', `Abaixo de ${metaCapt} captações na área em ${nomeMes(mP)}: ${lista(q, x => `${primeiro(x.nome)} (${x.captP})`, 8)}`); }
+    if (cartT.ativos) { const sl = pc(cartT.sem_lead_60, cartT.ativos); if (cartT.sem_lead_60 / cartT.ativos > 0.5) ponto('amarelo', `${sl} da carteira (${cartT.sem_lead_60} de ${cartT.ativos} imóveis) sem nenhum lead há 60 dias · Farol: ${cartT.ajustar_preco} para ajustar preço, ${cartT.melhorar_anuncio + cartT.rever_tudo} para melhorar o anúncio`); }
+    // destaques (para elogiar)
+    const dest = [];
+    if (ngA.length) dest.push(`Negócios em ${nomeMes(mA)}: ${ngA.map(x => `${primeiro(x.corretor)}${x.vgv ? ' ' + R$(x.vgv) : ''}`).join(', ')}`);
+    if (ngP.length) dest.push(`Fecharam em ${nomeMes(mP)}: ${ngP.map(x => `${primeiro(x.corretor)}${x.negocios > 1 ? ` (${x.negocios})` : ''}${x.vgv ? ' ' + R$(x.vgv) : ''}`).join(', ')}`);
+    const melhorConv = corrs.filter(x => n(x.p, 'leads') >= 10).sort((x, y) => n(y.p, 'com_visita') / n(y.p, 'leads') - n(x.p, 'com_visita') / n(x.p, 'leads'))[0];
+    if (melhorConv && n(melhorConv.p, 'com_visita')) dest.push(`Melhor conversão em ${nomeMes(mP)}: ${primeiro(melhorConv.nome)}, ${pc(n(melhorConv.p, 'com_visita'), n(melhorConv.p, 'leads'))} dos leads em visita`);
+    if (TR) { const r = corrs.filter(x => x.a.resp_mediana != null && n(x.a, 'leads') >= 5).sort((x, y) => x.a.resp_mediana - y.a.resp_mediana)[0]; if (r && r.a.resp_mediana <= limResp) dest.push(`Mais rápido no mês: ${primeiro(r.nome)}, responde em ${fmtMin(r.a.resp_mediana)}`); }
+    const topVis = linhas.filter(x => n(x.va, 'realizadas')).sort((x, y) => n(y.va, 'realizadas') - n(x.va, 'realizadas'))[0];
+    if (topVis) dest.push(`Mais visitas realizadas no mês: ${primeiro(topVis.nome)} (${n(topVis.va, 'realizadas')})`);
+    if (fin === 'venda') { const metaCapt = meta('vendas', 'captacoes_mes') || 5; const q = linhas.filter(x => x.captA != null && x.captA >= metaCapt); if (q.length) dest.push(`Já bateram a meta de captação no mês: ${q.map(x => `${primeiro(x.nome)} (${x.captA})`).join(', ')}`); }
+    dest.forEach(t => at.push({ nivel: 'verde', texto: t }));
+    if (!TR) at.push({ nivel: 'info', texto: 'Tempo de resposta, leads sem resposta e atendimentos parados aparecem depois da varredura dos atendimentos no Intelligence.' });
+    const ORD = { vermelho: 0, amarelo: 1, verde: 2, info: 3 }; at.sort((x, y) => ORD[x.nivel] - ORD[y.nivel]);   // estável: mantém a ordem dentro do nível
+    const atencao = { titulo: `${eq} — pontos de atenção`, tipo: 'atencao', itens: at.length ? at : [{ nivel: 'verde', texto: 'Nada fora do esperado.' }] };
+
+    // ── números de apoio ──
+    const blocos = [];
+    const etapas = [{ rotulo: 'Leads', a: n(tA, 'leads'), p: n(tP, 'leads') }];
+    if (TR) etapas.push({ rotulo: 'Respondidos', a: n(tA, 'respondidos'), p: n(tP, 'respondidos') });
+    etapas.push({ rotulo: 'Com visita', a: n(tA, 'com_visita'), p: n(tP, 'com_visita') }, { rotulo: 'Com proposta', a: n(tA, 'com_proposta'), p: n(tP, 'com_proposta') }, { rotulo: 'Negócio', a: n(tA, 'negocios'), p: n(tP, 'negocios') });
+    blocos.push({ titulo: `${eq} — funil dos leads do mês`, tipo: 'funil', nota: 'Leads que entraram no mês e até onde chegaram (descartados ficam no meio do caminho).', etapas, itens: etapas.map(e => ({ rotulo: e.rotulo, valor: String(e.a), ant: String(e.p) })) });
+    const itAt = [];
+    if (TR) itAt.push(
+      { rotulo: 'Tempo de resposta (mediana)', valor: fmtMin(tA.resp_mediana), ant: fmtMin(tP.resp_mediana), meta: `meta ${limResp} min · horário comercial`, cor: tA.resp_mediana == null ? '' : tA.resp_mediana <= limResp ? 'verde' : tA.resp_mediana <= limResp * 2 ? 'amarelo' : 'vermelho' },
+      { rotulo: 'Respondidos em até 15 min', valor: pc(n(tA, 'resp_15'), n(tA, 'leads')), ant: pc(n(tP, 'resp_15'), n(tP, 'leads')), nota: `em até 1 h: ${pc(n(tA, 'resp_60'), n(tA, 'leads'))}` },
+      { rotulo: 'Sem nenhuma resposta', valor: String(n(tA, 'sem_resposta')), ant: String(n(tP, 'sem_resposta')), cor: n(tA, 'sem_resposta') ? 'vermelho' : 'verde' },
+      { rotulo: 'Voltaram à piscina (repique)', valor: String(n(tA, 'repique')), ant: String(n(tP, 'repique')), cor: n(tA, 'repique') ? 'amarelo' : '' },
+      { rotulo: 'Em aberto sem interação há 7+ dias', valor: `${n(parT, 'parados_7')} de ${n(parT, 'em_atendimento')}`, nota: `${n(parT, 'quentes_parados')} quentes parados há 3+ dias`, cor: n(parT, 'parados_7') ? 'amarelo' : 'verde' });
+    itAt.push({ rotulo: 'Descartados', valor: pc(n(tA, 'descartados'), n(tA, 'leads')), ant: pc(n(tP, 'descartados'), n(tP, 'leads')), nota: `${n(tA, 'descartados')} de ${n(tA, 'leads')} leads` },
+      { rotulo: 'Leads do mês', valor: String(n(tA, 'leads')), ant: String(n(tP, 'leads')), ritmo: `ritmo ${Math.round(n(tA, 'leads') / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && n(tA, 'leads') / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' });
+    blocos.push({ titulo: `${eq} — atendimento ao lead`, itens: itAt });
+    const nA = ngT(ngA), nP = ngT(ngP);
+    blocos.push({ titulo: `${eq} — visitas e fechamentos`, itens: [
+      { rotulo: 'Visitas realizadas (pela data da visita)', valor: String(vTA.realizadas || 0), ant: String(vTP.realizadas || 0), ritmo: `ritmo ${Math.round((vTA.realizadas || 0) / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && (vTA.realizadas || 0) / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
+      { rotulo: 'Visitas sem baixa no Imoview', valor: String(vTA.sem_baixa || 0), ant: String(vTP.sem_baixa || 0), cor: vTA.sem_baixa ? 'amarelo' : 'verde' },
+      { rotulo: 'Visitas agendadas (próximos dias)', valor: String(vTA.agendadas || 0) },
+      { rotulo: 'Leads com proposta', valor: String(n(tA, 'com_proposta')), ant: String(n(tP, 'com_proposta')), nota: `visita → proposta ${pc(n(tA, 'com_proposta'), n(tA, 'com_visita'))}` },
+      { rotulo: fin === 'venda' ? 'Negócios (oficiais)' : 'Contratos fechados (oficiais)', valor: `${nA.negocios || 0}${nA.vgv ? ' · ' + R$(nA.vgv) : ''}`, ant: `${nP.negocios || 0}${nP.vgv ? ' · ' + R$(nP.vgv) : ''}`, nota: ngA.length ? ngA.map(x => primeiro(x.corretor)).join(', ') : ngP.length ? `${nomeMes(mP)}: ${ngP.map(x => primeiro(x.corretor)).join(', ')}` : '' },
+    ] });
+    // comparação
+    if (fin === 'venda' && comparar) {
+      const linhaEq = (e) => { const a = eqMes(e, fin, mA), p = eqMes(e, fin, mP), nc = (PR.funil || []).filter(x => x.equipe === e && x.finalidade === fin && x.mes === mP && x.leads > 0).length;
+        const vgvP = negs(e, mP, 'venda').vgv;
+        return { nome: e.replace('Equipe ', ''), destaque: e === eq, cel: { leads: { v: a.leads || 0, ant: p.leads || 0 }, lpc: { v: nc ? Math.round((p.leads || 0) / nc) : '—' },
+          resp: { v: TR ? fmtMin(a.resp_mediana) : '—', ant: TR ? fmtMin(p.resp_mediana) : null }, semr: { v: TR ? pc(a.sem_resposta || 0, a.leads) : '—' },
+          conv: { v: pc(a.com_visita || 0, a.leads), ant: pc(p.com_visita || 0, p.leads) }, neg: { v: a.negocios || 0, ant: p.negocios || 0 }, vgv: { v: vgvP ? R$(vgvP) : '—' } } }; };
+      blocos.push({ titulo: 'Comparação com as outras equipes de venda', tipo: 'tabela', nota: `Mês atual (${nomeMes(mA)}) com ${nomeMes(mP)} embaixo. Leads por corretor e VGV: ${nomeMes(mP)} fechado.`,
+        colunas: [{ k: 'leads', rotulo: 'Leads' }, { k: 'lpc', rotulo: `Leads/corretor (${nomeMes(mP)})` }, { k: 'resp', rotulo: 'Resposta' }, { k: 'semr', rotulo: 'Sem resposta' }, { k: 'conv', rotulo: 'Lead → visita' }, { k: 'neg', rotulo: 'Negócios' }, { k: 'vgv', rotulo: `VGV ${nomeMes(mP)}` }],
+        linhas: EQUIPES_VENDA.map(linhaEq), itens: [] });
+    } else {
+      const meses = [-3, -2, -1, 0].map(i => mesAdd(mA, i));
+      blocos.push({ titulo: `${eq} — evolução dos últimos meses`, tipo: 'tabela', nota: 'Leads que entraram em cada mês e o que aconteceu com eles.',
+        colunas: [{ k: 'leads', rotulo: 'Leads' }, { k: 'resp', rotulo: 'Resposta' }, { k: 'semr', rotulo: 'Sem resposta' }, { k: 'conv', rotulo: 'Lead → visita' }, { k: 'prop', rotulo: 'Com proposta' }, { k: 'neg', rotulo: 'Negócio' }, { k: 'desc', rotulo: 'Descartados' }],
+        linhas: meses.map(m => { const t = eqMes(eq, fin, m); return { nome: nomeMes(m) + (m === mA ? ' (até hoje)' : ''), destaque: m === mA, cel: { leads: { v: t.leads || 0 }, resp: { v: TR ? fmtMin(t.resp_mediana) : '—' }, semr: { v: TR ? (t.sem_resposta || 0) : '—' }, conv: { v: pc(t.com_visita || 0, t.leads) }, prop: { v: t.com_proposta || 0 }, neg: { v: t.negocios || 0 }, desc: { v: pc(t.descartados || 0, t.leads) } } }; }), itens: [] });
+    }
+    // canais
+    const can = mes => (PR.canais || []).filter(x => x.equipe === eq && x.finalidade === fin && x.mes === mes);
+    const cA = can(mA), cP = can(mP), canais = [...new Set([...cA, ...cP].map(x => x.canal))];
+    const cRow = (l, c) => l.find(x => x.canal === c) || {};
+    const cOrd = canais.map(c => ({ c, a: cRow(cA, c), p: cRow(cP, c) })).sort((x, y) => (n(y.p, 'leads') + n(y.a, 'leads')) - (n(x.p, 'leads') + n(x.a, 'leads'))).slice(0, 8);
+    if (cOrd.length) blocos.push({ titulo: `${eq} — de onde vêm os leads`, tipo: 'tabela', nota: `Mês atual com ${nomeMes(mP)} embaixo.`,
+      colunas: [{ k: 'leads', rotulo: 'Leads' }, { k: 'conv', rotulo: 'Lead → visita' }, { k: 'neg', rotulo: 'Negócios' }],
+      linhas: cOrd.map(x => ({ nome: x.c, cel: { leads: { v: n(x.a, 'leads'), ant: n(x.p, 'leads') }, conv: { v: pc(n(x.a, 'com_visita'), n(x.a, 'leads')), ant: pc(n(x.p, 'com_visita'), n(x.p, 'leads')) }, neg: { v: n(x.a, 'negocios'), ant: n(x.p, 'negocios') } } })), itens: [] });
+    // por corretor
+    if (linhas.length) {
+      const corR = x => x.a.resp_mediana == null ? '' : x.a.resp_mediana <= limResp ? 'verde' : x.a.resp_mediana <= limResp * 2 ? 'amarelo' : 'vermelho';
+      const colunas = [{ k: 'leads', rotulo: 'Leads' }];
+      if (TR) colunas.push({ k: 'resp', rotulo: 'Resposta' }, { k: 'semr', rotulo: 'Sem resposta' }, { k: 'par', rotulo: 'Parados 7d+' });
+      colunas.push({ k: 'vis', rotulo: 'Visitas' }, { k: 'conv', rotulo: 'Lead → visita' }, { k: 'prop', rotulo: 'Com proposta' }, { k: 'neg', rotulo: 'Negócio' }, { k: 'capt', rotulo: fin === 'venda' ? 'Captações na área' : 'Captações' }, { k: 'cart', rotulo: 'Carteira sem lead 60d' });
+      blocos.push({ titulo: `${eq} — por corretor`, tipo: 'tabela', nota: `Mês atual com ${nomeMes(mP)} embaixo. Visitas pela data da visita; o resto pelos leads que entraram no mês.`, colunas,
+        linhas: linhas.map(x => ({ nome: x.nome, cel: {
+          leads: { v: n(x.a, 'leads'), ant: n(x.p, 'leads') },
+          resp: { v: fmtMin(x.a.resp_mediana), ant: fmtMin(x.p.resp_mediana), cor: corR(x) },
+          semr: { v: n(x.a, 'sem_resposta'), ant: n(x.p, 'sem_resposta'), cor: n(x.a, 'sem_resposta') ? 'vermelho' : '' },
+          par: { v: n(x.pa, 'parados_7'), cor: n(x.pa, 'parados_7') >= 5 ? 'amarelo' : '' },
+          vis: { v: n(x.va, 'realizadas'), ant: n(x.vp, 'realizadas'), cor: n(x.va, 'sem_baixa') ? 'amarelo' : '', nota: n(x.va, 'sem_baixa') ? `${n(x.va, 'sem_baixa')} sem baixa` : '' },
+          conv: { v: pc(n(x.a, 'com_visita'), n(x.a, 'leads')), ant: pc(n(x.p, 'com_visita'), n(x.p, 'leads')) },
+          prop: { v: n(x.a, 'com_proposta'), ant: n(x.p, 'com_proposta') },
+          neg: { v: n(x.a, 'negocios'), ant: n(x.p, 'negocios'), cor: n(x.a, 'negocios') ? 'verde' : '' },
+          capt: { v: x.captA == null ? '—' : x.captA, ant: x.captP == null ? null : x.captP },
+          cart: { v: x.ca.ativos ? `${x.ca.sem_lead_60} de ${x.ca.ativos}` : '—' } } })), itens: [] });
+    }
+    // carteira
+    if (cartT.ativos) blocos.push({ titulo: fin === 'locacao' ? 'Carteira de locação — Farol do Intelligence' : `${eq} — carteira (Farol do Intelligence)`, itens: [
+      { rotulo: 'Imóveis ativos', valor: String(cartT.ativos) },
+      { rotulo: 'Sem lead há 60 dias', valor: `${cartT.sem_lead_60} (${pc(cartT.sem_lead_60, cartT.ativos)})`, cor: cartT.sem_lead_60 / cartT.ativos > 0.5 ? 'amarelo' : '' },
+      { rotulo: 'Destacar', valor: String(cartT.destacar), nota: 'bom preço: vale anunciar mais' },
+      { rotulo: 'Ajustar preço', valor: String(cartT.ajustar_preco), nota: 'acima do mercado', cor: cartT.ajustar_preco > cartT.ativos / 3 ? 'amarelo' : '' },
+      { rotulo: 'Melhorar anúncio / rever tudo', valor: String(cartT.melhorar_anuncio + cartT.rever_tudo) },
+    ] });
+    return { atencao, blocos, sug };
   }
 
   // ── blocos por área ──
@@ -186,14 +289,15 @@ exports.handler = async (event) => {
       const abaixoP = corr.filter(c => captP(c) < metaCapt);
       const lead3 = media3(m => atend(eq, m, 'venda').leads), vis3 = media3(m => atend(eq, m, 'venda').visitas);
       const pos = [...rank].sort((a, b) => b.vgv - a.vgv).findIndex(x => x.e === eq) + 1;
-      blocos.push({ titulo: eq.replace('Equipe ', 'Equipe '), itens: [
+      const pr = producao(eq, 'venda', 'vendas', eq === cfg.equipes[0]); if (pr.atencao) blocos.push(pr.atencao);
+      blocos.push({ titulo: `${eq} — resultado do mês`, itens: [
         { rotulo: 'VGV', valor: R$(nA.vgv), ant: R$(nP.vgv), meta: `${R$(esperado)} esperado até hoje (meta ${R$(metaVgv)})`, ritmo: `ritmo para fechar em ${R$(proj)}`, cor: cor(nA.vgv, esperado) },
         { rotulo: 'Negócios', valor: String(nA.n), ant: String(nP.n), nota: `${nomeMes(mP)}: ${pos}º VGV entre ${rank.length} equipes` },
         { rotulo: `Captações na área (${corr.length} corretores)`, valor: String(corr.reduce((s, c) => s + capt(c), 0)), ant: String(corr.reduce((s, c) => s + captP(c), 0)), meta: `${metaCapt} por corretor no mês`, ritmo: `${abaixoAgora} abaixo do ritmo hoje · ${nomeMes(mP)}: ${abaixoP.length} abaixo da meta`, cor: cedo ? '' : abaixoAgora === 0 ? 'verde' : abaixoAgora <= corr.length / 3 ? 'amarelo' : 'vermelho' },
         { rotulo: 'Leads', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
         { rotulo: 'Visitas', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
-      ].filter(it => !(SITE && eqSite(eq, 'venda') && ['Leads', 'Visitas'].includes(it.rotulo))) });
-      { const pr = producao(eq, 'venda', 'vendas'); blocos.push(...pr.blocos); sug.push(...pr.sug); }
+      ].filter(it => !(PR && ['Leads', 'Visitas'].includes(it.rotulo))) });   // com a produção, leads e visitas estão no funil
+      blocos.push(...pr.blocos); sug.push(...pr.sug);
       // sugestões
       if (nP.vgv < metaVgv) sug.push({ chave: `vgv_mes|${eq}|${mP}`, gravidade: nP.vgv < metaVgv / 2 ? 3 : 2, titulo: `${eq} fechou ${nomeMes(mP)} com ${R$(nP.vgv)} de VGV`,
         detalhe: `Meta ${R$(metaVgv)} (${Math.round(nP.vgv * 100 / metaVgv)}% atingido) · ${nP.n} negócio(s) · ${pos}º entre ${rank.length} equipes no mês.`,
@@ -305,7 +409,7 @@ exports.handler = async (event) => {
     if (INT) {
       const aA = atend('Equipe Locação', mA, 'locacao'), n = negs('Equipe Locação', mA, 'locacao'), aP = atend('Equipe Locação', mP, 'locacao'), nP = negs('Equipe Locação', mP, 'locacao');
       const lead3 = media3(m => atend('Equipe Locação', m, 'locacao').leads), vis3 = media3(m => atend('Equipe Locação', m, 'locacao').visitas);
-      if (!(SITE && eqSite('Equipe Locação', 'locacao'))) itens.unshift({ rotulo: 'Leads de locação', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}` },
+      if (!PR) itens.unshift({ rotulo: 'Leads de locação', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}` },
         { rotulo: 'Atendimentos com visita', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}` },
         { rotulo: 'Propostas / fechamentos', valor: `${aA.propostas} / ${n.n}`, ant: `${aP.propostas} / ${nP.n}` });
       if (hoje.getUTCDate() >= 8 && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_leads|${mA}`, gravidade: 2, titulo: `Leads de locação ${pct((aA.leads / fracMes / lead3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.leads} até hoje (ritmo ${Math.round(aA.leads / fracMes)}) × média ${Math.round(lead3)}/mês.`, dados: { valor: aA.leads / fracMes, meta: lead3, pior: 'menor' } });
@@ -314,8 +418,9 @@ exports.handler = async (event) => {
     const saiL = INT ? (INT.captadores_saidos || []).filter(x => x.locacao > 0) : [];
     if (saiL.length) { const n = saiL.reduce((s, x) => s + x.locacao, 0); sug.push({ chave: 'loc_captador_saiu', gravidade: 3, titulo: `${n} imóveis de locação ainda com captador que saiu da empresa`,
       detalhe: saiL.map(x => `${x.nome}: ${x.locacao}`).join(' · ') + '. Trocar o captador no Imoview.', dados: { valor: n, meta: 0, pior: 'maior' } }); }
-    blocos.push({ titulo: 'Locação — números do mês', itens });
-    const pr = producao('Equipe Locação', 'locacao', 'locacao'); blocos.push(...pr.blocos); sug.push(...pr.sug);
+    const pr = producao('Equipe Locação', 'locacao', 'locacao'); if (pr.atencao) blocos.push(pr.atencao);
+    blocos.push({ titulo: 'Locação — resultado do mês', itens });
+    blocos.push(...pr.blocos); sug.push(...pr.sug);
     return { blocos, sug };
   }
 
