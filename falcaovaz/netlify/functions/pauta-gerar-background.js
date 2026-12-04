@@ -88,6 +88,83 @@ exports.handler = async (event) => {
   const negs = (eq, mes, fin) => (INT ? INT.negocios : []).filter(x => x.equipe === eq && x.mes === mes && x.finalidade === fin).reduce((s, x) => ({ n: s.n + x.negocios, vgv: s.vgv + x.vgv }), { n: 0, vgv: 0 });
   const media3 = (f) => { const v = [1, 2, 3].map(i => f(mesAdd(mA, -i))); return v.reduce((a, b) => a + b, 0) / 3; };
 
+  // ── produção da equipe pelo PAINEL DA EQUIPE do site (Área do Corretor → Equipe) — 04/12/2026 ──
+  // Mesmas contas que gerentes e corretores veem no painel: leads, tempo de resposta (mediana em horário comercial, seg–sex 8–18h),
+  // sem resposta, descartados, visitas realizadas, propostas, negócios, follow-ups, captações. Rota do site
+  // POST /api/interno/pauta-equipes (assinatura HMAC do minuto com PAUTA_SECRET, igual à do Intelligence).
+  let SITE = null;
+  if (so.some(k => ['vendas', 'locacao'].includes(REUNIOES[k].area))) {
+    try {
+      const seg = process.env.PAUTA_SECRET || ''; if (seg.length < 32) throw new Error('PAUTA_SECRET não configurado');
+      const m = Math.floor(Date.now() / 60000), sig = crypto.createHmac('sha256', seg).update(`pauta|${m}`).digest('hex');
+      const r = await fetch((process.env.SITE_URL || 'https://www.novasaopaulo.com.br') + '/api/interno/pauta-equipes', { method: 'POST',
+        headers: { 'x-pauta': `${m}.${sig}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ meses: [mP, mA] }), signal: AbortSignal.timeout(60000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      SITE = await r.json(); if (!Array.isArray(SITE.equipes)) throw new Error('resposta sem equipes');
+    } catch (e) { SITE = null; log.push('painel do site: ' + e.message); }
+  }
+  const semAc = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const palavras = t => semAc(t).replace(/\bequipe\b/g, ' ').split(/[^a-z0-9]+/).filter(w => w.length > 3);
+  const eqSite = (nome, fin) => {
+    const l = (SITE.equipes || []), w = palavras(nome);
+    const ok = e => { const we = palavras(e.nome); return w.length && w.every(x => we.includes(x)); };
+    const qq = e => { const we = palavras(e.nome); return w.some(x => we.includes(x)); };
+    const f = l.filter(e => !fin || (e.finalidade || 'venda') === fin);
+    return f.find(ok) || l.find(ok) || f.find(qq) || l.find(qq) || null;
+  };
+  const fmtMin = m => m == null || m === '' ? '—' : m < 60 ? `${Math.round(m)} min` : `${(m / 60).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} h`;
+  const pc = (a, b) => b ? `${Math.round(a * 100 / b)}%` : '—';
+  function producao(nomeEq, fin, area) {
+    const titulo = `${nomeEq} — produção da equipe (painel do site)`;
+    if (!SITE) return { blocos: [{ titulo, itens: [{ rotulo: 'Painel da equipe do site indisponível agora', valor: '—' }] }], sug: [] };
+    const e = eqSite(nomeEq, fin);
+    if (!e) return { blocos: [{ titulo, itens: [{ rotulo: 'Equipe não encontrada no painel do site', valor: '—' }] }], sug: [] };
+    const A = (e.meses || {})[mA] || {}, P = (e.meses || {})[mP] || {}, tA = A.total || {}, tP = P.total || {};
+    const n = (o, k) => Number(o[k] || 0);
+    const limResp = meta(area, 'tempo_resposta_min') || 30;
+    const corResp = v => v == null ? '' : v <= limResp ? 'verde' : v <= limResp * 2 ? 'amarelo' : 'vermelho';
+    const funil = t => `lead→visita ${pc(n(t, 'visitas'), n(t, 'leads'))} · visita→proposta ${pc(n(t, 'propostas'), n(t, 'visitas'))} · proposta→negócio ${pc(n(t, 'negocios'), n(t, 'propostas'))}`;
+    const vgvTxt = t => n(t, 'vgv') ? ` · ${R$(n(t, 'vgv'))}` : '';
+    const blocos = [{ titulo, itens: [
+      { rotulo: 'Leads recebidos', valor: String(n(tA, 'leads')), ant: String(n(tP, 'leads')), nota: `descartados: ${n(tA, 'descartados')} (${nomeMes(mP)}: ${n(tP, 'descartados')})` },
+      { rotulo: 'Tempo de resposta (mediana, horário comercial)', valor: fmtMin(tA.resp_mediana), ant: fmtMin(tP.resp_mediana), meta: `até ${limResp} min`, cor: corResp(tA.resp_mediana) },
+      { rotulo: 'Leads sem resposta', valor: String(n(tA, 'sem_resposta')), ant: String(n(tP, 'sem_resposta')), nota: `${pc(n(tA, 'sem_resposta'), n(tA, 'leads'))} dos leads do mês`, cor: n(tA, 'sem_resposta') ? 'vermelho' : 'verde' },
+      { rotulo: 'Visitas realizadas', valor: String(n(tA, 'visitas')), ant: String(n(tP, 'visitas')), nota: n(tA, 'visitas_ag') ? `${n(tA, 'visitas_ag')} agendadas que passaram sem baixa no Imoview` : '', cor: n(tA, 'visitas_ag') ? 'amarelo' : '' },
+      { rotulo: 'Propostas', valor: String(n(tA, 'propostas')), ant: String(n(tP, 'propostas')) },
+      { rotulo: 'Negócios', valor: n(tA, 'negocios') + vgvTxt(tA), ant: n(tP, 'negocios') + vgvTxt(tP) },
+      { rotulo: 'Funil do mês', valor: pc(n(tA, 'visitas'), n(tA, 'leads')) + ' viram visita', ant: pc(n(tP, 'visitas'), n(tP, 'leads')), nota: funil(tA) },
+      { rotulo: 'Follow-ups (interações no Imoview)', valor: String(n(tA, 'followups')), ant: String(n(tP, 'followups')) },
+      { rotulo: 'Captações (painel)', valor: String(n(tA, 'captacoes')), ant: String(n(tP, 'captacoes')), nota: `${n(tA, 'exclusivas')} com exclusividade · carteira ${n(tA, 'carteira')} imóveis, ${n(tA, 'sem_foto')} sem foto` },
+    ].filter(Boolean) }];
+    // por corretor: mês atual × anterior
+    const porCod = new Map();
+    for (const [k, M] of [['a', A], ['p', P]]) for (const c of (M.corretores || [])) { const x = porCod.get(c.codigo) || { codigo: c.codigo, nome: c.nome }; x[k] = c; porCod.set(c.codigo, x); }
+    const intC = new Map(((INT && INT.corretores) || []).map(c => [Number(c.codigo), c]));
+    const linha = c => c ? `${n(c, 'leads')} leads · ${n(c, 'visitas')} vis. · ${n(c, 'propostas')} prop. · ${n(c, 'negocios')} neg.` : '—';
+    const lista = [...porCod.values()].sort((x, y) => n(y.a || {}, 'leads') - n(x.a || {}, 'leads') || String(x.nome).localeCompare(String(y.nome)));
+    if (lista.length) blocos.push({ titulo: `${nomeEq} — por corretor`, itens: lista.map(x => {
+      const a = x.a || {}, ic = intC.get(Number(x.codigo));
+      const capt = ic ? (fin === 'locacao' ? ic.mes_atual.locacao_area : ic.mes_atual.venda_area + ic.mes_atual.locacao_area) : null;
+      return { rotulo: x.nome, valor: linha(x.a), ant: linha(x.p),
+        nota: [`resposta ${fmtMin(a.resp_mediana)}`, n(a, 'sem_resposta') ? `${n(a, 'sem_resposta')} sem resposta` : '', `${n(a, 'followups')} follow-ups`,
+          capt != null ? `${capt} captações na área` : `${n(a, 'captacoes')} captações`].filter(Boolean).join(' · '),
+        cor: n(a, 'sem_resposta') ? 'vermelho' : a.resp_mediana != null && a.resp_mediana > limResp * 2 ? 'amarelo' : '' };
+    }) });
+    // sugestões
+    const sug = [];
+    const semResp = lista.filter(x => n(x.a || {}, 'sem_resposta') > 0);
+    if (semResp.length) sug.push({ chave: `sem_resposta|${nomeEq}|${mA}`, gravidade: 3, titulo: `${n(tA, 'sem_resposta')} leads sem resposta na ${nomeEq}`,
+      detalhe: semResp.sort((x, y) => n(y.a, 'sem_resposta') - n(x.a, 'sem_resposta')).map(x => `${x.nome} (${n(x.a, 'sem_resposta')})`).join(' · ') + '. Lista no painel da equipe do site.',
+      dados: { valor: n(tA, 'sem_resposta'), meta: 0, pior: 'maior' } });
+    if (tA.resp_mediana != null && tA.resp_mediana > limResp && n(tA, 'leads') >= 10) sug.push({ chave: `tempo_resposta|${nomeEq}|${mA}`, gravidade: tA.resp_mediana > limResp * 2 ? 3 : 2,
+      titulo: `Tempo de resposta da ${nomeEq}: ${fmtMin(tA.resp_mediana)} (meta ${limResp} min)`,
+      detalhe: `Mediana em horário comercial · ${nomeMes(mP)}: ${fmtMin(tP.resp_mediana)}. Mais lentos: ` + lista.filter(x => x.a && x.a.resp_mediana != null && n(x.a, 'leads') >= 3).sort((x, y) => y.a.resp_mediana - x.a.resp_mediana).slice(0, 3).map(x => `${x.nome} (${fmtMin(x.a.resp_mediana)})`).join(' · '),
+      dados: { valor: tA.resp_mediana, meta: limResp, pior: 'maior' } });
+    if (n(tA, 'visitas_ag') >= 3) sug.push({ chave: `visita_sem_baixa|${nomeEq}|${mA}`, gravidade: 2, titulo: `${n(tA, 'visitas_ag')} visitas da ${nomeEq} sem baixa no Imoview`,
+      detalhe: 'Agendadas com data que já passou e ainda sem "Realizado" ou "Cancelado": a visita não entra na produção do corretor.', dados: { valor: n(tA, 'visitas_ag'), meta: 0, pior: 'maior' } });
+    return { blocos, sug };
+  }
+
   // ── blocos por área ──
   const cedo = hoje.getUTCDate() < 8;   // começo do mês: ritmo ainda não diz nada → sem cor
   const cor = (v, alvo, sentido = 'min') => alvo == null || cedo ? '' : sentido === 'min' ? (v >= alvo ? 'verde' : v >= alvo * 0.8 ? 'amarelo' : 'vermelho') : (v <= alvo ? 'verde' : v <= alvo * 1.25 ? 'amarelo' : 'vermelho');
@@ -115,7 +192,8 @@ exports.handler = async (event) => {
         { rotulo: `Captações na área (${corr.length} corretores)`, valor: String(corr.reduce((s, c) => s + capt(c), 0)), ant: String(corr.reduce((s, c) => s + captP(c), 0)), meta: `${metaCapt} por corretor no mês`, ritmo: `${abaixoAgora} abaixo do ritmo hoje · ${nomeMes(mP)}: ${abaixoP.length} abaixo da meta`, cor: cedo ? '' : abaixoAgora === 0 ? 'verde' : abaixoAgora <= corr.length / 3 ? 'amarelo' : 'vermelho' },
         { rotulo: 'Leads', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
         { rotulo: 'Visitas', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
-      ] });
+      ].filter(it => !(SITE && eqSite(eq, 'venda') && ['Leads', 'Visitas'].includes(it.rotulo))) });
+      { const pr = producao(eq, 'venda', 'vendas'); blocos.push(...pr.blocos); sug.push(...pr.sug); }
       // sugestões
       if (nP.vgv < metaVgv) sug.push({ chave: `vgv_mes|${eq}|${mP}`, gravidade: nP.vgv < metaVgv / 2 ? 3 : 2, titulo: `${eq} fechou ${nomeMes(mP)} com ${R$(nP.vgv)} de VGV`,
         detalhe: `Meta ${R$(metaVgv)} (${Math.round(nP.vgv * 100 / metaVgv)}% atingido) · ${nP.n} negócio(s) · ${pos}º entre ${rank.length} equipes no mês.`,
@@ -216,40 +294,19 @@ exports.handler = async (event) => {
     return { blocos, sug };
   }
 
+  // 04/12/2026 (Rodrigo): a reunião de locação é da ÁREA COMERCIAL — números da equipe. Inadimplência, cobranças vencidas,
+  // contratos vencendo, reajustes e rescisões saíram (são da administração/financeiro).
   async function locacao() {
     const blocos = [], sug = [];
     const ini = mA + '-01', iniP = mP + '-01';
-    const [novos2, saidas2, cob, venc, reaj, ultRet] = await Promise.all([
-      todas(`imoview_contratos?select=codigo,data_inicio&data_inicio=gte.${iniP}`),
-      todas(`imoview_contratos?select=codigo,data_rescisao,data_aviso_desocupacao&or=(data_rescisao.gte.${iniP},data_aviso_desocupacao.gte.${iniP})`),
-      todas('cobranca_aberto?select=contrato,vencimento,valor,tipo_auto'),
-      todas(`fin_contratos?select=codigo,data_fim&data_fim=gte.${iso(hoje)}&data_fim=lte.${iso(addD(hoje, meta('locacao', 'renovacao_antecedencia') || 60))}`),
-      todas("fin_alertas?select=contrato&tipo=eq.reajuste_vencido"),
-      todas(`pauta_retratos?select=data_reuniao,dados&reuniao=eq.PAUTA_LOCACAO&order=data_reuniao.desc&limit=2`).catch(() => []),
-    ]);
-    // mês atual × mês anterior (03/12/2026: o Rodrigo quer os dois lado a lado)
+    const novos2 = await todas(`imoview_contratos?select=codigo,data_inicio&data_inicio=gte.${iniP}`);
     const novos = novos2.filter(c => String(c.data_inicio) >= ini), novosP = novos2.filter(c => String(c.data_inicio) < ini);
-    const noMes = (c, de, ate) => [c.data_rescisao, c.data_aviso_desocupacao].some(d => d && String(d) >= de && (!ate || String(d) < ate));
-    const saidas = saidas2.filter(c => noMes(c, ini)), saidasP = saidas2.filter(c => !noMes(c, ini) && noMes(c, iniP, ini));
-    const totCob = cob.reduce((s, c) => s + Number(c.valor || 0), 0), ctrCob = new Set(cob.map(c => c.contrato)).size;
-    const parada = meta('locacao', 'cobranca_parada_dias') || 30;
-    const velhas = cob.filter(c => c.vencimento && dias(c.vencimento, iso(hoje)) > parada);
-    const ctrVelhas = new Set(velhas.map(c => c.contrato)).size;
-    const ant = (ultRet || []).find(r => r.data_reuniao < iso(segunda(hoje)));
-    const totAnt = ant && ant.dados && ant.dados.numeros ? ant.dados.numeros.inadimplencia : null;
-    const itens = [
-      { rotulo: 'Contratos novos', valor: String(novos.length), ant: String(novosP.length) },
-      { rotulo: 'Rescisões e avisos de saída', valor: String(saidas.length), ant: String(saidasP.length), cor: saidas.length > novos.length ? 'vermelho' : 'verde', nota: `saldo da carteira: ${novos.length - saidas.length >= 0 ? '+' : ''}${novos.length - saidas.length}` },
-      { rotulo: 'Inadimplência em aberto', valor: R$(totCob), nota: `${ctrCob} contratos` + (totAnt != null ? ` · semana passada ${R$(totAnt)} (${pct((totCob / (totAnt || 1) - 1) * 100)})` : ''), cor: totAnt != null && totCob > totAnt * 1.1 ? 'vermelho' : '' },
-      { rotulo: `Cobranças vencidas há mais de ${parada} dias`, valor: String(ctrVelhas) + ' contratos', cor: ctrVelhas ? 'amarelo' : 'verde' },
-      { rotulo: `Contratos vencendo em até ${meta('locacao', 'renovacao_antecedencia') || 60} dias`, valor: String(venc.length), cor: venc.length ? 'amarelo' : '' },
-      { rotulo: 'Reajustes com data vencida', valor: String(new Set(reaj.map(x => x.contrato)).size), cor: reaj.length ? 'vermelho' : 'verde' },
-    ];
+    const itens = [{ rotulo: 'Contratos novos (Imoview)', valor: String(novos.length), ant: String(novosP.length) }];
     if (INT) {
       const aA = atend('Equipe Locação', mA, 'locacao'), n = negs('Equipe Locação', mA, 'locacao'), aP = atend('Equipe Locação', mP, 'locacao'), nP = negs('Equipe Locação', mP, 'locacao');
       const lead3 = media3(m => atend('Equipe Locação', m, 'locacao').leads), vis3 = media3(m => atend('Equipe Locação', m, 'locacao').visitas);
-      itens.unshift({ rotulo: 'Leads de locação', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}` },
-        { rotulo: 'Visitas de locação', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}` },
+      if (!(SITE && eqSite('Equipe Locação', 'locacao'))) itens.unshift({ rotulo: 'Leads de locação', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}` },
+        { rotulo: 'Atendimentos com visita', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}` },
         { rotulo: 'Propostas / fechamentos', valor: `${aA.propostas} / ${n.n}`, ant: `${aP.propostas} / ${nP.n}` });
       if (hoje.getUTCDate() >= 8 && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_leads|${mA}`, gravidade: 2, titulo: `Leads de locação ${pct((aA.leads / fracMes / lead3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.leads} até hoje (ritmo ${Math.round(aA.leads / fracMes)}) × média ${Math.round(lead3)}/mês.`, dados: { valor: aA.leads / fracMes, meta: lead3, pior: 'menor' } });
       if (hoje.getUTCDate() >= 8 && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_visitas|${mA}`, gravidade: 2, titulo: `Visitas de locação ${pct((aA.visitas / fracMes / vis3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.visitas} até hoje × média ${Math.round(vis3)}/mês.`, dados: { valor: aA.visitas / fracMes, meta: vis3, pior: 'menor' } });
@@ -257,12 +314,9 @@ exports.handler = async (event) => {
     const saiL = INT ? (INT.captadores_saidos || []).filter(x => x.locacao > 0) : [];
     if (saiL.length) { const n = saiL.reduce((s, x) => s + x.locacao, 0); sug.push({ chave: 'loc_captador_saiu', gravidade: 3, titulo: `${n} imóveis de locação ainda com captador que saiu da empresa`,
       detalhe: saiL.map(x => `${x.nome}: ${x.locacao}`).join(' · ') + '. Trocar o captador no Imoview.', dados: { valor: n, meta: 0, pior: 'maior' } }); }
-    blocos.push({ titulo: 'Locação', itens });
-    if (saidas.length > novos.length) sug.push({ chave: `loc_saldo|${mA}`, gravidade: 2, titulo: `Mais saídas que contratos novos em ${nomeMes(mA)}`, detalhe: `${saidas.length} rescisões/avisos × ${novos.length} contratos novos.`, dados: { valor: saidas.length - novos.length, meta: 0, pior: 'maior' } });
-    if (totAnt != null && totCob > totAnt * 1.1) sug.push({ chave: `loc_inad|${iso(segunda(hoje))}`, gravidade: 2, titulo: `Inadimplência subiu ${pct((totCob / totAnt - 1) * 100)} na semana`, detalhe: `${R$(totAnt)} → ${R$(totCob)} (${ctrCob} contratos).`, dados: { valor: totCob, meta: totAnt, pior: 'maior' } });
-    if (ctrVelhas) sug.push({ chave: `loc_cob_parada`, gravidade: ctrVelhas > 20 ? 3 : 2, titulo: `${ctrVelhas} contratos com cobrança vencida há mais de ${parada} dias`, detalhe: `R$ ${Math.round(velhas.reduce((s, c) => s + Number(c.valor || 0), 0)).toLocaleString('pt-BR')} em aberto nessas cobranças. Ver lista em Cobrança (inadimplentes).`, dados: { valor: ctrVelhas, meta: 0, pior: 'maior' } });
-    if (venc.length) sug.push({ chave: `loc_renov|${mA}`, gravidade: 2, titulo: `${venc.length} contratos vencendo nos próximos ${meta('locacao', 'renovacao_antecedencia') || 60} dias`, detalhe: 'Conferir se a renovação já foi tratada com proprietário e inquilino.', dados: { valor: venc.length, meta: 0, pior: 'maior' } });
-    return { blocos, sug, numeros: { inadimplencia: totCob } };
+    blocos.push({ titulo: 'Locação — números do mês', itens });
+    const pr = producao('Equipe Locação', 'locacao', 'locacao'); blocos.push(...pr.blocos); sug.push(...pr.sug);
+    return { blocos, sug };
   }
 
   async function juridico() {
