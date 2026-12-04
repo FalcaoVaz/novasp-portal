@@ -222,7 +222,7 @@
           <label style="font-size:13px;color:var(--muted)">Mês de referência
             <input type="month" class="vp-mes" value="${mesRef}" style="margin-left:6px;padding:7px 10px;border:1.5px solid var(--borda);border-radius:8px;font-size:13px">
           </label>
-          <label style="font-size:13px;color:var(--muted)">Equipe
+          <label style="font-size:13px;color:var(--muted)" title="Filtra as planilhas já enviadas no mês. Para enviar a planilha de outra equipe, use o botão Importar.">Ver equipe
             <select class="vp-eq" style="margin-left:6px;padding:7px 10px;border:1.5px solid var(--borda);border-radius:8px;font-size:13px"><option value="">Todas</option></select>
           </label>
           ${pode ? `<button class="btn btn-p vp-importar">📤 Importar planilha da equipe</button>` : ''}
@@ -336,7 +336,7 @@
         <div class="flex" style="gap:14px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
           <label style="font-size:13px;color:var(--muted)">Mês de referência<br><input type="month" class="vp-m" value="${mesRef || mesAtual()}" style="margin-top:4px;padding:7px 10px;border:1.5px solid var(--borda);border-radius:8px;font-size:13px"></label>
           <label style="font-size:13px;color:var(--muted)">Arquivo (modelo oficial .xlsx)<br><input type="file" accept=".xlsx,.xls" class="vp-f" style="margin-top:4px;font-size:13px"></label>
-          <label style="font-size:13px;color:var(--muted)">Equipe desta planilha<br><input type="text" class="vp-equipe" list="vp-equipes" placeholder="ex.: Felippe" autocomplete="off" style="margin-top:4px;padding:7px 10px;border:1.5px solid var(--borda);border-radius:8px;font-size:13px;width:160px"><datalist id="vp-equipes"></datalist></label>
+          <label style="font-size:13px;color:var(--muted)">Equipe desta planilha<br><input type="text" class="vp-equipe" list="vp-equipes" placeholder="ex.: Águia, Fenix, Felippe" autocomplete="off" style="margin-top:4px;padding:7px 10px;border:1.5px solid var(--borda);border-radius:8px;font-size:13px;width:160px"><datalist id="vp-equipes"></datalist></label>
         </div>
         <div style="font-size:12px;color:var(--muted);margin-bottom:10px">As 6 abas do modelo viram os 6 sub-módulos. Cada equipe grava a sua planilha e a tela junta todas. Reenviar a planilha de uma equipe substitui só a dela (a anterior fica no histórico).</div>
         <div class="vp-ja"></div>
@@ -359,7 +359,11 @@
     };
     const carregarVigentes = async () => {
       try { vigentes = $('.vp-m').value ? await importacoesVigentes($('.vp-m').value) : []; } catch (e) { vigentes = []; }
-      $('#vp-equipes').innerHTML = vigentes.map(i => `<option value="${esc(i.equipe)}">`).join('');
+      // 04/12/2026 (Camille): sugere TODAS as equipes que já mandaram planilha em algum mês, não só as do mês escolhido
+      let todas = [];
+      try { todas = (await api.get(T_IMP, 'select=equipe&order=importado_em.desc&limit=1000') || []).map(i => i.equipe); } catch (e) { todas = []; }
+      const eqs = [...new Set([...vigentes.map(i => i.equipe), ...todas].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      $('#vp-equipes').innerHTML = eqs.map(e => `<option value="${esc(e)}">`).join('');
       atualizarJa();
     };
     $('.vp-m').onchange = carregarVigentes;
