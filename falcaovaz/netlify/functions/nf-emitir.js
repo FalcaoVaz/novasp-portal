@@ -28,9 +28,20 @@ exports.handler = async (event) => {
     const amb = cfg.ambiente === 'producao' ? 'producao' : 'restrita', tpAmb = amb === 'producao' ? 1 : 2, base = C.BASE[amb];
     const cert = await C.carregarCertificado(rest);
 
-    if (body.acao === 'diagnostico') {
-      const r = await C.chamar(`${base}/parametros_municipais/3550308/convenio`, { cert }).catch(e => ({ status: 0, texto: e.message }));
-      return resp(200, { ok: true, ambiente: amb, status: r.status, resposta: r.json || r.texto });
+    if (body.acao === 'diagnostico') {   // 07/12: o convênio fica no ADN (parametrização), não na Sefin — testa os caminhos e resume cada um
+      const adn = C.BASE_ADN[amb], falsa = '3'.repeat(50);
+      const testes = [
+        ['Convênio de São Paulo (ADN)', `${adn}/parametrizacao/parametros_municipais/3550308/convenio`],
+        ['Convênio de São Paulo (ADN, sem prefixo)', `${adn}/parametrizacao/3550308/convenio`],
+        ['Sefin — consulta de nota inexistente', `${base}/nfse/${falsa}`],
+      ];
+      const resultados = await Promise.all(testes.map(async ([nome, url]) => {
+        const r = await C.chamar(url, { cert, timeout: 15000 }).catch(e => ({ status: 0, texto: e.message }));
+        const html = /^\s*</.test(r.texto || '') && !r.json;
+        return { nome, caminho: new URL(url).host + new URL(url).pathname, status: r.status,
+          resposta: r.json || (html ? '(página de erro do servidor — caminho não existe)' : String(r.texto || '').slice(0, 400)) };
+      }));
+      return resp(200, { ok: true, ambiente: amb, resultados });
     }
 
     if (body.acao === 'cancelar') {

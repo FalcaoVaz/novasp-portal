@@ -197,7 +197,9 @@
 
   async function diagnostico(btn) {
     btn.disabled = true; const el = document.getElementById('nf-diag'); el.textContent = 'Conectando com o e-CNPJ da NovaSP…';
-    try { const j = await post('nf-emitir', { acao: 'diagnostico' }); el.textContent = `Ambiente: ${j.ambiente} · HTTP ${j.status}\n` + JSON.stringify(j.resposta, null, 2).slice(0, 3000); }
+    try { const j = await post('nf-emitir', { acao: 'diagnostico' });
+      const sit = st => st >= 200 && st < 300 ? '✅ respondeu' : st === 401 || st === 403 ? '⛔ certificado recusado' : st === 0 ? '❌ sem conexão' : st === 404 ? '⚠️ não encontrado' : '⚠️ HTTP ' + st;
+      el.textContent = `Ambiente: ${j.ambiente}\n\n` + (j.resultados || []).map(r => `${sit(r.status)} (HTTP ${r.status}) — ${r.nome}\n   ${r.caminho}\n   ${typeof r.resposta === 'string' ? r.resposta : JSON.stringify(r.resposta).slice(0, 600)}`).join('\n\n'); }
     catch (e) { el.textContent = 'Falhou: ' + e.message; }
     btn.disabled = false;
   }
