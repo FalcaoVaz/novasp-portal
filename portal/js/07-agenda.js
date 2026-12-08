@@ -297,6 +297,9 @@ async function renderAg(){
       ordenados.map(u => `<option value="${u.nome.replace(/"/g,'&quot;')}"${valorAtual===u.nome?' selected':''}>${u.nome}</option>`).join('');
   }
   const pessoaFiltro = selFiltro?.value || '';
+  // Google Agenda da própria pessoa (07/12/2026): só aparece para ela, e só sem filtro ou com o filtro nela mesma
+  const _agEuNoFiltro = !pessoaFiltro || (typeof CUR!=='undefined' && CUR && pessoaFiltro === CUR.nome);
+  const _agGEvs = _agEuNoFiltro ? _agGoogleDaSemana(days) : [];
   try {
     const _d = wkDays(wkO), _i = x => x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');
     _agHoRows = await db.get('agenda_home_office', `?or=(tipo.eq.semanal,and(data.gte.${_i(_d[0])},data.lte.${_i(_d[4])}))&select=*`) || [];
@@ -463,7 +466,13 @@ async function renderAg(){
       </div>` };
     });
     // Reuniões fixas + eventos ordenados JUNTOS por horário (antes as fixas ficavam num bloco no topo)
-    const itensDia = [...itensFixos, ...itensEv]
+    const itensG = _agGEvs.filter(g => g.data === iso).map(g => {
+      const horario = g.dia_todo ? 'dia todo' : (g.hora_fim ? `${g.hora_inicio}–${g.hora_fim}` : g.hora_inicio);
+      return { hora: g.dia_todo ? '00:00' : g.hora_inicio, html: `<div style="padding:5px 7px;border-radius:6px;font-size:11.5px;margin-bottom:4px;background:#e8f0fe;border-left:3px solid #1a73e8;cursor:default" title="Do seu Google Agenda (só você vê; edite no Google)${g.local ? ' · ' + _agEsc(g.local) : ''}">
+        <b>${horario}</b> <span style="font-size:9px;background:#1a73e8;color:#fff;padding:1px 5px;border-radius:8px;margin-right:3px">Google</span>${_agEsc(g.titulo)}
+        ${g.local ? `<div style="font-size:10px;color:#64748b;margin-top:2px">📍 ${_agEsc(g.local.length > 40 ? g.local.slice(0, 38) + '…' : g.local)}</div>` : ''}</div>` };
+    });
+    const itensDia = [...itensFixos, ...itensEv, ...itensG]
       .sort((a,b)=> String(a.hora||'99:99').localeCompare(String(b.hora||'99:99')));
     return`<div class="card">
       <div style="padding:10px;text-align:center;background:var(--bg);border-bottom:1px solid var(--borda)">
@@ -868,4 +877,79 @@ async function abrirAgendaCelular(renovar){
     document.getElementById('ag-cel-qr').innerHTML = q.createSvgTag({ cellSize: 3, margin: 2 });
   } catch(_) { const el = document.getElementById('ag-cel-qr'); if (el) el.textContent = 'QR indisponível — use o link'; }
   if (renovar) toast('Link novo gerado. Assine de novo no celular.', 'ok');
+}
+
+// ── Google Agenda dentro da Agenda do portal (07/12/2026) ──
+// Só leitura, só para a própria pessoa. A pessoa cola o "Endereço secreto no formato iCal" do Google;
+// a função agenda-google (site do jurídico) guarda o link e devolve só os eventos da semana.
+const AG_GOOGLE_FN = `${JURIDICO_ORIGIN}/.netlify/functions/agenda-google`;
+const _agG = { conectado: null, cache: {}, pend: {}, erro: '' };
+const _agEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function _agGoogleChamar(body) {
+  const r = await fetch(AG_GOOGLE_FN, { method: 'POST', headers: { Authorization: hdr().Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.erro || ('HTTP ' + r.status));
+  return j;
+}
+// Devolve o que já está em cache e, se faltar, busca e redesenha a agenda quando chegar (não trava a tela).
+function _agGoogleDaSemana(days) {
+  if (_agG.conectado === false) return [];
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const de = iso(days[0]), ate = iso(days[days.length - 1]), k = de + '|' + ate, c = _agG.cache[k];
+  if ((!c || Date.now() - c.t > 5 * 60e3) && !_agG.pend[k]) {
+    _agG.pend[k] = true; const semana = wkO;
+    _agGoogleChamar({ acao: 'eventos', de, ate }).then(j => {
+      _agG.conectado = j.conectado !== false; _agG.erro = j.ok === false ? (j.erro || '') : '';
+      const antes = c ? JSON.stringify(c.eventos) : '[]';
+      _agG.cache[k] = { t: Date.now(), eventos: Array.isArray(j.eventos) ? j.eventos : [] };
+      if (_agG.erro && typeof toast === 'function' && !c) toast('Google Agenda: ' + _agG.erro, 'err');
+      if (semana === wkO && JSON.stringify(_agG.cache[k].eventos) !== antes && document.getElementById('p-agenda')?.classList.contains('active')) renderAg();
+    }).catch(e => console.warn('[agenda] Google:', e.message)).finally(() => { delete _agG.pend[k]; });
+  }
+  return c ? c.eventos : [];
+}
+async function abrirGoogleAgenda() {
+  let m = document.getElementById('m-ag-google');
+  if (!m) { m = document.createElement('div'); m.className = 'mo'; m.id = 'm-ag-google'; document.body.appendChild(m); m.addEventListener('click', e => { if (e.target === m) m.classList.remove('open'); }); }
+  m.innerHTML = `<div class="modal" style="width:620px"><div class="mh"><div class="mt">🗓️ Google Agenda no portal</div><button class="mc" onclick="closeM('m-ag-google')">×</button></div>
+    <div class="mb" style="font-size:13px" id="ag-g-corpo">Carregando…</div></div>`;
+  m.classList.add('open');
+  let st = {}; try { st = await _agGoogleChamar({ acao: 'status' }); } catch (e) { st = { erroStatus: e.message }; }
+  const dt = v => v ? new Date(v).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  document.getElementById('ag-g-corpo').innerHTML = `
+    ${st.erroStatus ? `<div style="color:#b91c1c;margin-bottom:10px">Não consegui consultar: ${_agEsc(st.erroStatus)}</div>` : ''}
+    ${st.conectado ? `<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px;margin-bottom:12px">✅ <b>Conectado</b> desde ${dt(st.salvo_em)} · última leitura ${dt(st.ultimo_ok)}
+      ${st.ultimo_erro ? `<div style="color:#b91c1c;margin-top:4px">Último erro: ${_agEsc(st.ultimo_erro)}</div>` : ''}</div>` : ''}
+    <div style="color:var(--muted);margin-bottom:10px">Os eventos do <b>seu</b> Google Agenda aparecem na sua Agenda do portal, em azul com a etiqueta <b>Google</b>. Só você vê. É só leitura: para mudar um evento, mude no Google — o portal atualiza em até 5 minutos.</div>
+    <div style="font-weight:700;margin-bottom:4px">Como pegar o endereço</div>
+    <ol style="margin:0 0 12px 18px;padding:0;line-height:1.6">
+      <li>Abra <a href="https://calendar.google.com/calendar/r/settings" target="_blank" rel="noopener">as configurações do Google Agenda</a> (no computador).</li>
+      <li>À esquerda, em <b>Configurações das minhas agendas</b>, clique na sua agenda.</li>
+      <li>Desça até <b>Integrar agenda</b> e copie o <b>Endereço secreto no formato iCal</b> (o último da seção, termina em <code>.ics</code>).</li>
+      <li>Cole aqui embaixo e clique em <b>Conectar</b>.</li>
+    </ol>
+    <div class="fg"><label>${st.conectado ? 'Trocar o endereço' : 'Endereço secreto no formato iCal'}</label>
+      <input id="ag-g-url" type="password" autocomplete="off" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" style="width:100%;font-size:12px;padding:8px;border:1.5px solid var(--borda);border-radius:8px"></div>
+    <div style="font-size:12px;color:var(--muted)">O endereço é guardado no servidor e não volta mais para a tela. Se ele vazar, o Google tem a opção <b>Redefinir</b> ao lado dele — depois é só colar o novo aqui.</div>
+    <div id="ag-g-msg" style="margin-top:8px;font-size:12px"></div>
+    <div class="mf" style="padding:14px 0 0">
+      ${st.conectado ? `<button class="btn btn-o" style="margin-right:auto;color:#b91c1c" onclick="desconectarGoogleAgenda()">Desconectar</button>` : ''}
+      <button class="btn btn-o" onclick="closeM('m-ag-google')">Fechar</button>
+      <button class="btn btn-p" id="ag-g-btn" onclick="salvarGoogleAgenda()">Conectar</button></div>`;
+}
+async function salvarGoogleAgenda() {
+  const url = (document.getElementById('ag-g-url')?.value || '').trim(), msg = document.getElementById('ag-g-msg'), btn = document.getElementById('ag-g-btn');
+  if (!url) { msg.innerHTML = '<span style="color:#b91c1c">Cole o endereço primeiro.</span>'; return; }
+  btn.disabled = true; msg.textContent = 'Lendo sua agenda no Google…';
+  try {
+    const j = await _agGoogleChamar({ acao: 'salvar', url });
+    if (!j.ok) throw new Error(j.erro || 'não deu');
+    _agG.conectado = true; _agG.cache = {};
+    closeM('m-ag-google'); toast(`Google Agenda conectado — ${j.proximos} compromisso(s) nas próximas 4 semanas.`, 'ok'); renderAg();
+  } catch (e) { msg.innerHTML = '<span style="color:#b91c1c">' + _agEsc(e.message) + '</span>'; btn.disabled = false; }
+}
+async function desconectarGoogleAgenda() {
+  if (!confirm('Desconectar o Google Agenda? Os eventos do Google somem da sua Agenda do portal.')) return;
+  try { await _agGoogleChamar({ acao: 'remover' }); _agG.conectado = false; _agG.cache = {}; closeM('m-ag-google'); toast('Google Agenda desconectado.', 'ok'); renderAg(); }
+  catch (e) { toast('Não consegui desconectar: ' + e.message, 'err'); }
 }
