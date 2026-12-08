@@ -322,7 +322,9 @@ exports.handler = async (event) => {
   function mkt() {
     const blocos = [], sug = [];
     if (!INT) return { blocos: [{ titulo: 'Marketing', itens: [{ rotulo: 'Números do Intelligence indisponíveis agora', valor: '—' }] }], sug };
-    const C = INT.canais || [], FIN = { venda: 'venda', locacao: 'locação' };
+    // portais que a NovaSP não usa mais (Rodrigo 08/12/2026): Casa Mineira e C2S — fora do bloco e das sugestões
+    const CANAIS_FORA = /casa\s*mineira|^c2s$|^cs2$/i;
+    const C = (INT.canais || []).filter(x => !CANAIS_FORA.test(String(x.canal || '').trim())), FIN = { venda: 'venda', locacao: 'locação' };
     const de = (mes, fin) => C.filter(x => x.mes === mes && x.finalidade === fin);
     for (const fin of ['venda', 'locacao']) {
       const atual = de(mA, fin), ant = de(mP, fin);
@@ -331,7 +333,8 @@ exports.handler = async (event) => {
         const a = atual.find(x => x.canal === c) || { leads: 0, visitas: 0 }, p = ant.find(x => x.canal === c) || { leads: 0, visitas: 0 };
         const m3 = media3(m => (de(m, fin).find(x => x.canal === c) || { leads: 0 }).leads);
         return { c, a, p, m3, ritmo: a.leads / fracMes, conv: p.leads ? p.visitas / p.leads : 0 };
-      }).filter(x => x.m3 >= 5 || x.a.leads >= 5).sort((x, y) => y.m3 - x.m3);
+      }).filter(x => (x.m3 >= 5 || x.a.leads >= 5) && !CANAIS_FORA.test(x.c) && (x.a.leads > 0 || x.p.leads > 0))   // 08/12: sem portal desligado nem canal parado há 2 meses
+        .sort((x, y) => y.m3 - x.m3);
       const totA = lin.reduce((s, x) => s + x.a.leads, 0), totP = ant.reduce((s, x) => s + x.leads, 0), visP = ant.reduce((s, x) => s + x.visitas, 0);
       const tot3 = media3(m => de(m, fin).reduce((s, x) => s + x.leads, 0)), convMedia = totP ? visP / totP : 0;
       blocos.push({ titulo: `Leads de ${FIN[fin]} por canal`, itens: [
