@@ -24,6 +24,7 @@ function goTo(page) {
   if (page === 'indicadores')  carregarIndicadores();
   if (page === 'cobrancas')    carregarCobrancas();
   if (page === 'administrativos') carregarProcessosAdm();   // 02/12/2026
+  if (page === 'intimacoes')   carregarIntimacoes();          // 08/12/2026
 
   const titles = {
     dashboard:'Dashboard', agenda:'Agenda do jurídico', chaves:'Entrega de chaves',
@@ -33,7 +34,7 @@ function goTo(page) {
     documentos:'Documentos', 'meus-docs':'Meus Documentos',
     chamados:'Chamados Jurídicos', usuarios:'Usuários & Tokens',
     'para-revisar':'Para Revisar', 'calculo-prazos':'Cálculo de Prazos',
-    acordos:'Acordos Extrajudiciais', indicadores:'Indicadores do Jurídico', cobrancas:'Cobranças extrajudiciais', administrativos:'Processos administrativos',
+    acordos:'Acordos Extrajudiciais', indicadores:'Indicadores do Jurídico', cobrancas:'Cobranças extrajudiciais', administrativos:'Processos administrativos', intimacoes:'Intimações (Domicílio CNJ)',
     notificacoes:'Notificações'
   };
   document.getElementById('topbar-title').textContent = titles[page] || page;

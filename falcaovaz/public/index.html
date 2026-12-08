@@ -107,6 +107,10 @@
       <span class="icon">✅</span> Para Revisar
       <span class="badge badge-red" id="badge-para-revisar-nav" style="margin-left:auto;padding:2px 7px;font-size:10px;display:none">0</span>
     </div>
+    <div class="nav-item" id="nav-intimacoes-jur" style="display:none" onclick="goTo('intimacoes')">
+      <span class="icon">📨</span> Intimações (Domicílio CNJ)
+      <span class="badge badge-red" id="badge-intimacoes-nav" style="margin-left:auto;padding:2px 7px;font-size:10px;display:none">0</span>
+    </div>
     <div class="nav-item" id="nav-padm-jur" style="display:none" onclick="goTo('administrativos')">
       <span class="icon">🏛️</span> Processos administrativos
     </div>
@@ -1161,6 +1165,14 @@
           <button class="btn btn-secondary" onclick="carregarIndicadores()">Atualizar</button>
         </div>
         <div id="ind-conteudo"></div>
+      </div>
+
+      <!-- INTIMAÇÕES (08/12/2026): Domicílio Judicial Eletrônico do CNJ — js/23-intimacoes.js -->
+      <div class="page" id="page-intimacoes">
+        <div class="page-header flex justify-between items-center">
+          <div><h1>Intimações e citações</h1><p>Domicílio Judicial Eletrônico do CNJ — o que os tribunais mandaram para a NovaSP (CNPJ 62.407.218/0001-12)</p></div>
+        </div>
+        <div id="dje-conteudo"><div class="text-gray" style="padding:20px">Carregando…</div></div>
       </div>
 
       <!-- PROCESSOS ADMINISTRATIVOS (02/12/2026): Procon, Reclame Aqui, CRECI, Consumidor.gov e outros — js/22-processos-adm.js -->
@@ -2223,5 +2235,6 @@
 <script src="js/19-agenda.js?v=20261116b"></script>
 <script src="js/21-entrega-chaves.js?v=20261126a"></script>
 <script src="js/22-processos-adm.js?v=20261202b"></script>
+<script src="js/23-intimacoes.js?v=20261208a"></script>
 </body>
 </html>

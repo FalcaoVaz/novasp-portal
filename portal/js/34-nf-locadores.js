@@ -34,6 +34,7 @@
       const [pode, lote, cfg, emis, cert] = await Promise.all([rpc('financeiro_pode'), rpc('financeiro_lote_pode'), db.get('nf_config', '?select=chave,valor'), db.get('nf_emissores', '?select=*&order=situacao,receita_ano_ant.desc.nullslast'), rpc('nf_certificado_status')]);
       S.pode = pode === true; S.lote = lote === true; S.admin = !!(typeof CUR !== 'undefined' && CUR && CUR.admin);
       S.cfg = Object.fromEntries((cfg || []).map(c => [c.chave, c.valor])); S.emis = emis || []; S.cert = cert;
+      S.dje = await rpc('dje_status');   // Domicílio Judicial Eletrônico (08/12/2026); null se o SQL ainda não rodou
       await carregarNotas();
     } catch (e) { el.innerHTML = `<div class="card"><div class="cb" style="color:#b91c1c">Erro: ${esc(/nf_|relation|schema cache/i.test(e.message) ? 'falta rodar o SQL sql/2026-12-03-nf-locadores.sql' : e.message)}</div></div>`; }
   }
@@ -160,6 +161,7 @@
         <div style="color:#64748b;margin-top:6px">A troca para produção é feita só quando o contador confirmar códigos de tributação, base de cálculo e momento da emissão.</div>
         ${S.lote && S.cert ? `<button class="btn btn-o bsm" style="margin-top:10px" onclick="NfLoc.diagnostico(this)">Testar conexão com a Receita</button><pre id="nf-diag" style="white-space:pre-wrap;font-size:11px;color:#334155;margin-top:8px"></pre>` : ''}
       </div></div>
+      ${djeHtml()}
       <div class="card" style="margin-top:12px"><div class="cb" style="font-size:13px;line-height:1.55">
         <div style="font-weight:700;margin-bottom:6px">Como o locador dá a procuração</div>
         1. Entrar no <b>Portal de Serviços da Receita Federal</b> (gov.br, conta prata ou ouro, ou certificado digital).<br>
@@ -167,6 +169,36 @@
         3. Avisar a NovaSP — marcar aqui em Emissores como <b>Ativa</b>, com a data de validade.
         <div style="color:#64748b;margin-top:6px">O passo a passo detalhado (com telas) vai no informativo aos locadores.</div>
       </div></div>`;
+  }
+  // ── Domicílio Judicial Eletrônico (08/12/2026): credencial da API do CNJ para o Sistema Jurídico buscar as intimações ──
+  function djeHtml() {
+    const d = S.dje; if (!S.lote) return '';
+    const inp = 'class="fc" autocomplete="off" style="max-width:260px"';
+    return `<div class="card" style="margin-top:12px"><div class="cb" style="font-size:13px;line-height:1.55">
+      <div style="font-weight:700;margin-bottom:6px">Domicílio Judicial Eletrônico (CNJ) — intimações e citações</div>
+      ${d && d.configurado ? `<div>✅ <b>Ligado</b>${d.tenant_nome ? ' — ' + esc(d.tenant_nome) : ''} · CPF final ${esc(d.cpf_final || '')} · cadastrado por ${esc(d.enviado_por || '')} em ${d.enviado_em ? new Date(d.enviado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+          · última busca ${d.ultimo_sync ? new Date(d.ultimo_sync).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+          ${d.ultimo_erro ? `<div style="color:#b91c1c">Último erro: ${esc(d.ultimo_erro)}</div>` : ''}</div>`
+        : d ? '<div style="color:#b45309">Ainda não ligado.</div>' : '<div style="color:#b45309">Falta rodar o SQL sql/2026-12-08-domicilio-eletronico.sql.</div>'}
+      <div style="color:#64748b;margin:6px 0 8px">Cole aqui o <b>client</b> e o <b>secret</b> gerados no site do Domicílio (Gerenciar credenciais API → Solicitações → Credencial acesso) e o <b>CPF</b> de uma pessoa cadastrada como usuária da NovaSP no Domicílio. Ficam guardados cifrados; ninguém consegue ver de novo pelo portal. As intimações aparecem no Sistema Jurídico → <b>Intimações</b>.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="dje-client" ${inp} placeholder="client (client_id)">
+        <input id="dje-secret" type="password" ${inp} placeholder="secret">
+        <input id="dje-cpf" ${inp} inputmode="numeric" placeholder="CPF (só números)" style="max-width:170px">
+        <button class="btn btn-p bsm" onclick="NfLoc.djeSalvar(this)">${d && d.configurado ? 'Trocar credencial' : 'Ligar'}</button></div>
+    </div></div>`;
+  }
+  async function djeSalvar(btn) {
+    const v = id => (document.getElementById(id)?.value || '').trim();
+    const body = { acao: 'credencial', clientId: v('dje-client'), clientSecret: v('dje-secret'), cpf: v('dje-cpf') };
+    if (!body.clientId || !body.clientSecret || body.cpf.replace(/\D/g, '').length !== 11) { toast('Preencha client, secret e CPF (11 números).', 'err'); return; }
+    btn.disabled = true; btn.textContent = 'Conferindo no CNJ…';
+    try {
+      const j = await post('dje', body);
+      ['dje-client', 'dje-secret', 'dje-cpf'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
+      toast(`Domicílio ligado${j.empresa ? ' (' + j.empresa + ')' : ''}. ${j.erroSync ? 'A primeira busca falhou: ' + j.erroSync : (j.comunicacoes ?? 0) + ' comunicação(ões) nos últimos 14 dias.'}`, j.erroSync ? 'err' : 'ok');
+      S.dje = await rpc('dje_status'); render();
+    } catch (e) { toast('Não ligou: ' + e.message, 'err'); btn.disabled = false; btn.textContent = 'Ligar'; }
   }
   let _forge = null;
   function carregarForge() {
@@ -210,5 +242,5 @@
     await carregarNotas();
   }
 
-  window.NfLoc = { diagnostico, cancelar, abrir, aba, mes, filtrar, marcar, marcarTodas, preparar, emitir, dispensar, voltar, salvar, instalarCert };
+  window.NfLoc = { djeSalvar, diagnostico, cancelar, abrir, aba, mes, filtrar, marcar, marcarTodas, preparar, emitir, dispensar, voltar, salvar, instalarCert };
 })();
