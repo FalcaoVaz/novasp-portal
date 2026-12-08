@@ -204,11 +204,11 @@ exports.handler = async (event) => {
       { rotulo: 'Voltaram à piscina (repique)', valor: String(n(tA, 'repique')), ant: String(n(tP, 'repique')), cor: n(tA, 'repique') ? 'amarelo' : '' },
       { rotulo: 'Em aberto sem interação há 7+ dias', valor: `${n(parT, 'parados_7')} de ${n(parT, 'em_atendimento')}`, nota: `${n(parT, 'quentes_parados')} quentes parados há 3+ dias`, cor: n(parT, 'parados_7') ? 'amarelo' : 'verde' });
     itAt.push({ rotulo: 'Descartados', valor: pc(n(tA, 'descartados'), n(tA, 'leads')), ant: pc(n(tP, 'descartados'), n(tP, 'leads')), nota: `${n(tA, 'descartados')} de ${n(tA, 'leads')} leads` },
-      { rotulo: 'Leads do mês', valor: String(n(tA, 'leads')), ant: String(n(tP, 'leads')), ritmo: `ritmo ${Math.round(n(tA, 'leads') / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && n(tA, 'leads') / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' });
+      { rotulo: 'Leads do mês', valor: String(n(tA, 'leads')), ant: String(n(tP, 'leads')), var: varx(n(tA, 'leads'), lead3), ritmo: `ritmo ${Math.round(n(tA, 'leads') / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && n(tA, 'leads') / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' });
     blocos.push({ titulo: `${eq} — atendimento ao lead`, itens: itAt });
     const nA = ngT(ngA), nP = ngT(ngP);
     blocos.push({ titulo: `${eq} — visitas e fechamentos`, itens: [
-      { rotulo: 'Visitas realizadas (pela data da visita)', valor: String(vTA.realizadas || 0), ant: String(vTP.realizadas || 0), ritmo: `ritmo ${Math.round((vTA.realizadas || 0) / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && (vTA.realizadas || 0) / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
+      { rotulo: 'Visitas realizadas (pela data da visita)', valor: String(vTA.realizadas || 0), ant: String(vTP.realizadas || 0), var: varx(vTA.realizadas || 0, vis3), ritmo: `ritmo ${Math.round((vTA.realizadas || 0) / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && (vTA.realizadas || 0) / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
       { rotulo: 'Visitas sem baixa no Imoview', valor: String(vTA.sem_baixa || 0), ant: String(vTP.sem_baixa || 0), cor: vTA.sem_baixa ? 'amarelo' : 'verde' },
       { rotulo: 'Visitas agendadas (próximos dias)', valor: String(vTA.agendadas || 0) },
       { rotulo: 'Leads com proposta', valor: String(n(tA, 'com_proposta')), ant: String(n(tP, 'com_proposta')), nota: `visita → proposta ${pc(n(tA, 'com_proposta'), n(tA, 'com_visita'))}` },
@@ -270,6 +270,12 @@ exports.handler = async (event) => {
 
   // ── blocos por área ──
   const cedo = hoje.getUTCDate() < 8;   // começo do mês: ritmo ainda não diz nada → sem cor
+  // 08/12/2026 (Rodrigo): ▲▼ claro em cada número do mês — atual × esperado até hoje (média dos 3 meses anteriores × % do mês)
+  const varx = (a, m3, { maiorPior = false, base = 'média de 3 meses' } = {}) => {
+    if (cedo || !m3) return null;
+    const d = a / (m3 * fracMes) - 1, bom = maiorPior ? d < 0 : d > 0;
+    return { txt: `${d >= 0 ? '▲' : '▼'} ${d > 0 ? '+' : ''}${Math.round(d * 100)}% vs esperado (${base})`, cor: Math.abs(d) < 0.05 ? '' : bom ? 'verde' : Math.abs(d) >= QUEDA / 100 ? 'vermelho' : 'amarelo' };
+  };
   const cor = (v, alvo, sentido = 'min') => alvo == null || cedo ? '' : sentido === 'min' ? (v >= alvo ? 'verde' : v >= alvo * 0.8 ? 'amarelo' : 'vermelho') : (v <= alvo ? 'verde' : v <= alvo * 1.25 ? 'amarelo' : 'vermelho');
 
   function vendas(cfg) {
@@ -291,11 +297,11 @@ exports.handler = async (event) => {
       const pos = [...rank].sort((a, b) => b.vgv - a.vgv).findIndex(x => x.e === eq) + 1;
       const pr = producao(eq, 'venda', 'vendas', eq === cfg.equipes[0]); if (pr.atencao) blocos.push(pr.atencao);
       blocos.push({ titulo: `${eq} — resultado do mês`, itens: [
-        { rotulo: 'VGV', valor: R$(nA.vgv), ant: R$(nP.vgv), meta: `${R$(esperado)} esperado até hoje (meta ${R$(metaVgv)})`, ritmo: `ritmo para fechar em ${R$(proj)}`, cor: cor(nA.vgv, esperado) },
+        { rotulo: 'VGV', valor: R$(nA.vgv), ant: R$(nP.vgv), var: varx(nA.vgv, metaVgv, { base: 'meta do mês' }), meta: `${R$(esperado)} esperado até hoje (meta ${R$(metaVgv)})`, ritmo: `ritmo para fechar em ${R$(proj)}`, cor: cor(nA.vgv, esperado) },
         { rotulo: 'Negócios', valor: String(nA.n), ant: String(nP.n), nota: `${nomeMes(mP)}: ${pos}º VGV entre ${rank.length} equipes` },
         { rotulo: `Captações na área (${corr.length} corretores)`, valor: String(corr.reduce((s, c) => s + capt(c), 0)), ant: String(corr.reduce((s, c) => s + captP(c), 0)), meta: `${metaCapt} por corretor no mês`, ritmo: `${abaixoAgora} abaixo do ritmo hoje · ${nomeMes(mP)}: ${abaixoP.length} abaixo da meta`, cor: cedo ? '' : abaixoAgora === 0 ? 'verde' : abaixoAgora <= corr.length / 3 ? 'amarelo' : 'vermelho' },
-        { rotulo: 'Leads', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
-        { rotulo: 'Visitas', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
+        { rotulo: 'Leads', valor: String(aA.leads), ant: String(aP.leads), var: varx(aA.leads, lead3), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}`, cor: !cedo && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
+        { rotulo: 'Visitas', valor: String(aA.visitas), ant: String(aP.visitas), var: varx(aA.visitas, vis3), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}`, cor: !cedo && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
       ].filter(it => !(PR && ['Leads', 'Visitas'].includes(it.rotulo))) });   // com a produção, leads e visitas estão no funil
       blocos.push(...pr.blocos); sug.push(...pr.sug);
       // sugestões
@@ -326,31 +332,82 @@ exports.handler = async (event) => {
     const CANAIS_FORA = /casa\s*mineira|^c2s$|^cs2$/i;
     const C = (INT.canais || []).filter(x => !CANAIS_FORA.test(String(x.canal || '').trim())), FIN = { venda: 'venda', locacao: 'locação' };
     const de = (mes, fin) => C.filter(x => x.mes === mes && x.finalidade === fin);
+    // 08/12/2026 (Rodrigo): deixar claro o que PIOROU e o que MELHOROU. Mês atual × esperado até hoje (média do trimestre anterior
+    // proporcional ao mês percorrido) e o mês anterior fechado (leads → visita → proposta → negócio) × o trimestre antes dele.
+    // Números com a mesma conta da tela Análises → Canais do Intelligence (leads válidos pela data de entrada; negócios oficiais).
+    const N = (o, k) => Number((o || {})[k] || 0), soma = (l, k) => l.reduce((t, x) => t + N(x, k), 0);
+    const mediaDe = (ref, f) => [1, 2, 3].reduce((t, i) => t + f(mesAdd(ref, -i)), 0) / 3;
+    const TRI = `${nomeMes(mesAdd(mA, -3))} a ${nomeMes(mP)}`, TRIP = `${nomeMes(mesAdd(mP, -3))} a ${nomeMes(mesAdd(mP, -1))}`;
+    const pcx = (a, b) => b ? (a * 100 / b).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' : '—';
+    const ruim = [], bom = [], tabs = [];
     for (const fin of ['venda', 'locacao']) {
-      const atual = de(mA, fin), ant = de(mP, fin);
-      const canais = [...new Set(C.filter(x => x.finalidade === fin).map(x => x.canal))];
-      const lin = canais.map(c => {
-        const a = atual.find(x => x.canal === c) || { leads: 0, visitas: 0 }, p = ant.find(x => x.canal === c) || { leads: 0, visitas: 0 };
-        const m3 = media3(m => (de(m, fin).find(x => x.canal === c) || { leads: 0 }).leads);
-        return { c, a, p, m3, ritmo: a.leads / fracMes, conv: p.leads ? p.visitas / p.leads : 0 };
-      }).filter(x => (x.m3 >= 5 || x.a.leads >= 5) && !CANAIS_FORA.test(x.c) && (x.a.leads > 0 || x.p.leads > 0))   // 08/12: sem portal desligado nem canal parado há 2 meses
+      const CAMPOS = ['leads', 'atend_visita', 'visitas', 'propostas', 'negocios', 'vgv', 'comissao'];
+      const tot = mes => { const l = de(mes, fin), o = {}; CAMPOS.forEach(k => o[k] = soma(l, k)); return o; };
+      const doCanal = c => mes => de(mes, fin).find(x => x.canal === c) || {};
+      const linha = (nome, get, total) => {
+        const a = get(mA), p = get(mP), m3 = mediaDe(mA, m => N(get(m), 'leads')), esp = m3 * fracMes;
+        const lT = mediaDe(mP, m => N(get(m), 'leads')), vT = mediaDe(mP, m => N(get(m), 'atend_visita')), nT = mediaDe(mP, m => N(get(m), 'negocios'));
+        return { nome, total, a, p, m3, esp, dv: esp ? N(a, 'leads') / esp - 1 : null, convP: N(p, 'leads') ? N(p, 'atend_visita') / N(p, 'leads') : null, convT: lT ? vT / lT : null, lT, nT };
+      };
+      const lin = [...new Set(C.filter(x => x.finalidade === fin).map(x => x.canal))].map(c => linha(c, doCanal(c), false))
+        .filter(x => (x.m3 >= 5 || N(x.a, 'leads') >= 5) && !CANAIS_FORA.test(x.nome) && (N(x.a, 'leads') > 0 || N(x.p, 'leads') > 0))   // sem portal desligado nem canal parado
         .sort((x, y) => y.m3 - x.m3);
-      const totA = lin.reduce((s, x) => s + x.a.leads, 0), totP = ant.reduce((s, x) => s + x.leads, 0), visP = ant.reduce((s, x) => s + x.visitas, 0);
-      const tot3 = media3(m => de(m, fin).reduce((s, x) => s + x.leads, 0)), convMedia = totP ? visP / totP : 0;
-      blocos.push({ titulo: `Leads de ${FIN[fin]} por canal`, itens: [
-        { rotulo: 'Total de leads', valor: String(totA), ant: String(totP), ritmo: `ritmo ${Math.round(totA / fracMes)} · média 3 meses ${Math.round(tot3)}`, nota: `${nomeMes(mP)}: ${visP} visitas (${(convMedia * 100).toFixed(1)}% dos leads)`,
-          cor: !cedo && tot3 && totA / fracMes < tot3 * (1 - QUEDA / 100) ? 'vermelho' : '' },
-        ...lin.slice(0, 7).map(x => ({ rotulo: x.c, valor: `${x.a.leads} leads`, ant: `${x.p.leads} leads`, ritmo: `ritmo ${Math.round(x.ritmo)} · média ${Math.round(x.m3)}`,
-          nota: `${nomeMes(mP)}: ${x.p.visitas} visitas (${(x.conv * 100).toFixed(1)}%)`, cor: !cedo && x.m3 >= 30 && x.ritmo < x.m3 * (1 - QUEDA / 100) ? 'vermelho' : '' }))] });
-      // sugestões
-      if (tot3 && totP < tot3 * (1 - QUEDA / 100)) sug.push({ chave: `mkt_total|${fin}|${mP}`, gravidade: 2, titulo: `Leads de ${FIN[fin]} em ${nomeMes(mP)}: ${totP} (${pct((totP / tot3 - 1) * 100)} contra a média de 3 meses)`, detalhe: `Média dos 3 meses anteriores: ${Math.round(tot3)}.`, dados: { valor: totP, meta: tot3, pior: 'menor' } });
+      const T = linha(`Total de ${FIN[fin]}`, tot, true);
+      const sinal = (d, forte = QUEDA / 100) => d == null || Math.abs(d) < 0.05 ? '' : d > 0 ? 'verde' : d <= -forte ? 'vermelho' : 'amarelo';
+      const seta = d => d == null ? '—' : `${d >= 0 ? '▲' : '▼'} ${d > 0 ? '+' : ''}${Math.round(d * 100)}%`;
+      const cel = x => {
+        const dc = x.convP != null && x.convT ? x.convP / x.convT - 1 : null, dn = x.nT ? N(x.p, 'negocios') / x.nT - 1 : null;
+        return { nome: x.nome, destaque: x.total, cel: {
+          la: { v: N(x.a, 'leads') }, esp: { v: Math.round(x.esp), ant: `média ${Math.round(x.m3)}/mês` },
+          var: { v: cedo ? '—' : seta(x.dv), cor: cedo ? '' : sinal(x.dv) },
+          lp: { v: N(x.p, 'leads'), ant: `média ${Math.round(x.lT)}` },
+          cv: { v: pcx(N(x.p, 'atend_visita'), N(x.p, 'leads')), ant: x.convT != null ? `${TRIP}: ${(x.convT * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : null, cor: N(x.p, 'leads') >= 30 ? sinal(dc) : '' },
+          vis: { v: N(x.p, 'atend_visita'), ant: N(x.p, 'visitas') !== N(x.p, 'atend_visita') ? `${N(x.p, 'visitas')} visitas` : null },
+          pr: { v: N(x.p, 'propostas') },
+          ng: { v: N(x.p, 'negocios'), ant: `média ${x.nT.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}`, cor: x.nT >= 1 ? sinal(dn, 0.3) : '' } } };
+      };
+      tabs.push({ titulo: `Leads de ${FIN[fin]} por canal — ${nomeMes(mA)} até hoje e ${nomeMes(mP)} fechado`, tipo: 'tabela', email: true,
+        nota: `Esperado = média de ${TRI} × ${Math.round(fracMes * 100)}% do mês já percorrido (dias úteis). ${nomeMes(mP)}: o que aconteceu com os leads que entraram no mês (embaixo, a média de ${TRIP}).`,
+        colunas: [{ k: 'la', rotulo: `Leads ${nomeMes(mA)}` }, { k: 'esp', rotulo: 'Esperado até hoje' }, { k: 'var', rotulo: 'Variação' }, { k: 'lp', rotulo: `Leads ${nomeMes(mP)}` },
+          { k: 'vis', rotulo: `Com visita ${nomeMes(mP)}` }, { k: 'cv', rotulo: 'Lead → visita' }, { k: 'pr', rotulo: 'Propostas' }, { k: 'ng', rotulo: `Negócios ${nomeMes(mP)}` }],
+        linhas: [T, ...lin.slice(0, 8)].map(cel), itens: [] });
+      // o que piorou / melhorou
+      const nomeL = x => x.total ? `Total de leads de ${FIN[fin]}` : `${x.nome} (${FIN[fin]})`;
+      for (const x of [T, ...lin]) {
+        if (!cedo && x.dv != null && (x.total || x.m3 >= 30)) {
+          const txt = `${nomeL(x)}: ${N(x.a, 'leads')} leads até hoje; pela média de ${TRI} eram esperados ${Math.round(x.esp)} (${seta(x.dv)})`;
+          if (x.dv <= -QUEDA / 100) ruim.push({ nivel: x.dv <= -2 * QUEDA / 100 ? 'vermelho' : 'amarelo', texto: txt, peso: x.dv });
+          else if (x.dv >= QUEDA / 100) bom.push({ nivel: 'verde', texto: txt, peso: -x.dv });
+        }
+        if (x.convP != null && x.convT && N(x.p, 'leads') >= (x.total ? 30 : 50)) {
+          const d = x.convP / x.convT - 1, txt = `${nomeL(x)}: em ${nomeMes(mP)}, ${pcx(N(x.p, 'atend_visita'), N(x.p, 'leads'))} dos leads viraram visita (${N(x.p, 'atend_visita')} de ${N(x.p, 'leads')}); média de ${TRIP}: ${(x.convT * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
+          if (d <= -0.2) ruim.push({ nivel: d <= -0.4 ? 'vermelho' : 'amarelo', texto: txt, peso: d });
+          else if (d >= 0.2) bom.push({ nivel: 'verde', texto: txt, peso: -d });
+        }
+        if (x.nT >= (x.total ? 1 : 2)) {
+          const d = N(x.p, 'negocios') / x.nT - 1, txt = `${nomeL(x)}: ${N(x.p, 'negocios')} negócio(s) em ${nomeMes(mP)}${N(x.p, 'vgv') ? ` (${R$(N(x.p, 'vgv'))})` : ''}; média de ${TRIP}: ${x.nT.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}`;
+          if (d <= -0.3) ruim.push({ nivel: 'amarelo', texto: txt, peso: d });
+          else if (d >= 0.3) bom.push({ nivel: 'verde', texto: txt, peso: -d });
+        }
+      }
+      // sugestões (mesmas chaves de antes)
+      const totP = N(T.p, 'leads'), tot3P = T.lT, convMedia = T.convP || 0;
+      if (tot3P && totP < tot3P * (1 - QUEDA / 100)) sug.push({ chave: `mkt_total|${fin}|${mP}`, gravidade: 2, titulo: `Leads de ${FIN[fin]} em ${nomeMes(mP)}: ${totP} (${pct((totP / tot3P - 1) * 100)} contra a média de ${TRIP})`, detalhe: `Média de ${TRIP}: ${Math.round(tot3P)} por mês.`, dados: { valor: totP, meta: tot3P, pior: 'menor' } });
       for (const x of lin) {
-        if (!cedo && x.m3 >= 30 && x.ritmo < x.m3 * (1 - QUEDA / 100)) sug.push({ chave: `mkt_queda|${fin}|${x.c}|${mA}`, gravidade: 2, titulo: `Leads de ${FIN[fin]} do ${x.c} ${pct((x.ritmo / x.m3 - 1) * 100)} contra a média de 3 meses`,
-          detalhe: `${x.a.leads} até hoje (ritmo ${Math.round(x.ritmo)}) × média ${Math.round(x.m3)}/mês.`, dados: { valor: x.ritmo, meta: x.m3, pior: 'menor' } });
-        if (x.p.leads >= 50 && convMedia && x.conv < convMedia * 0.5) sug.push({ chave: `mkt_conv|${fin}|${x.c}|${mP}`, gravidade: 2, titulo: `${x.c} (${FIN[fin]}): ${x.p.leads} leads e só ${x.p.visitas} visitas em ${nomeMes(mP)}`,
-          detalhe: `Conversão de ${(x.conv * 100).toFixed(1)}% × ${(convMedia * 100).toFixed(1)}% na média dos canais. Vale olhar qualidade do lead, tempo de resposta e anúncio.`, dados: { valor: x.conv, meta: convMedia, pior: 'menor' } });
+        if (!cedo && x.m3 >= 30 && x.dv != null && x.dv < -QUEDA / 100) sug.push({ chave: `mkt_queda|${fin}|${x.nome}|${mA}`, gravidade: 2, titulo: `Leads de ${FIN[fin]} do ${x.nome} ${pct(x.dv * 100)} contra o esperado pela média de ${TRI}`,
+          detalhe: `${N(x.a, 'leads')} até hoje × ${Math.round(x.esp)} esperados (média ${Math.round(x.m3)}/mês).`, dados: { valor: N(x.a, 'leads'), meta: x.esp, pior: 'menor' } });
+        if (N(x.p, 'leads') >= 50 && convMedia && x.convP != null && x.convP < convMedia * 0.5) sug.push({ chave: `mkt_conv|${fin}|${x.nome}|${mP}`, gravidade: 2, titulo: `${x.nome} (${FIN[fin]}): ${N(x.p, 'leads')} leads e só ${N(x.p, 'atend_visita')} com visita em ${nomeMes(mP)}`,
+          detalhe: `Conversão de ${pcx(N(x.p, 'atend_visita'), N(x.p, 'leads'))} × ${(convMedia * 100).toFixed(1).replace('.', ',')}% na média dos canais. Vale olhar qualidade do lead, tempo de resposta e anúncio.`, dados: { valor: x.convP, meta: convMedia, pior: 'menor' } });
       }
     }
+    const ORDN = { vermelho: 0, amarelo: 1, verde: 2 };
+    const ordem = (l, max) => l.sort((x, y) => ORDN[x.nivel] - ORDN[y.nivel] || x.peso - y.peso).slice(0, max).map(({ nivel, texto }) => ({ nivel, texto }));
+    const itAt = [...ordem(ruim, 8), ...ordem(bom, 6)];   // o resto está nas tabelas (coluna Variação e as cores)
+    const propP = soma(C.filter(x => x.mes === mP), 'propostas');
+    itAt.push({ nivel: 'info', texto: `Mesma conta da tela Análises → Canais do Intelligence: leads válidos pela data de entrada, visitas dos atendimentos e negócios oficiais pela origem do lead.${propP < 10 ? ` Propostas: o Imoview tem poucas lançadas com data (${propP} em ${nomeMes(mP)}), por isso o funil olha visita e negócio.` : ''}` });
+    if (cedo) itAt.push({ nivel: 'info', texto: 'Começo do mês: a comparação do mês atual com o esperado ainda não diz muito; vale o mês anterior.' });
+    blocos.push({ titulo: 'Marketing — o que piorou e o que melhorou', tipo: 'atencao', tag_ruim: 'Piorou', tag_bom: 'Melhorou', email: true,
+      itens: itAt.some(i => i.nivel !== 'info') ? itAt : [{ nivel: 'verde', texto: 'Nada mudou mais de 20% em relação à média do trimestre.' }, ...itAt] }, ...tabs);
     const F = INT.farol || [], f = s => F.filter(x => x.semaforo === s).reduce((a, x) => a + x.n, 0), fv = (s, fin) => (F.find(x => x.semaforo === s && x.finalidade === fin) || { n: 0 }).n;
     const NOMES = { AJUSTAR_PRECO: 'Ajustar preço', MELHORAR_ANUNCIO: 'Melhorar anúncio', REVER_TUDO: 'Rever tudo', DESTACAR: 'Destacar', CONFERIR: 'Conferir' };
     blocos.push({ titulo: 'Anúncios ativos — Farol do Intelligence', itens: Object.entries(NOMES).map(([k, lb]) => ({ rotulo: lb, valor: String(f(k)), nota: `venda ${fv(k, 'venda')} · locação ${fv(k, 'locacao')}`,
@@ -372,7 +429,7 @@ exports.handler = async (event) => {
       }).filter(x => x.inv > 0).sort((a, b) => b.inv - a.inv);
       const totInv = lin.reduce((s, x) => s + x.inv, 0), totLeads = lin.reduce((s, x) => s + x.leads, 0), cplMedio = totLeads ? totInv / totLeads : 0;
       const caro = x => x.inv >= 3000 && cplMedio && (x.cpl == null || x.cpl > cplMedio * 2);
-      blocos.push({ titulo: `Investimento em portais — ${nomeMes(mP)}`, itens: [
+      blocos.push({ titulo: `Investimento em portais — ${nomeMes(mP)}`, periodo: true, itens: [
         { rotulo: 'Total investido', valor: R$(totInv), nota: `${totLeads} leads · ${R$(cplMedio)} por lead${mInv !== mP ? ` · valores de ${nomeMes(mInv)} (planilha ainda sem ${nomeMes(mP)})` : ''}` },
         ...lin.map(x => ({ rotulo: NOME[x.pt] || x.pt, valor: R$(x.inv), nota: `${x.leads} leads (venda ${x.lv} · locação ${x.ll}) · ${x.cpl == null ? 'sem lead' : R$(x.cpl) + ' por lead'}`, cor: caro(x) ? 'vermelho' : '' }))] });
       for (const x of lin.filter(caro)) sug.push({ chave: `mkt_cpl|${x.pt}|${mP}`, gravidade: 2,
@@ -388,7 +445,8 @@ exports.handler = async (event) => {
           return { pt, inv, conv: rs.reduce((s, r) => s + (r.conv || 0), 0), com: rs.reduce((s, r) => s + (r.com || 0), 0) };
         }).filter(x => x.inv > 0).sort((a, b) => b.com - a.com);
         const per = mRes.length > 1 ? `${nomeMes(mRes[0])} a ${nomeMes(mRes[mRes.length - 1])}` : nomeMes(mRes[0]);
-        blocos.push({ titulo: `Retorno dos portais — ${per} (planilha de ROI)`, itens: ret.map(x => ({ rotulo: NOME[x.pt] || x.pt,
+        const falta = mesesInv.filter(m => m > mRes[mRes.length - 1] && m <= mP).map(nomeMes);   // 08/12: meses com investimento e ainda sem negócios na planilha
+        blocos.push({ titulo: `Retorno dos portais — ${per} (planilha de ROI)`, periodo: true, nota: `Negócios e comissão que a planilha de ROI do BI atribui a cada portal, nos últimos meses em que ela já tem os negócios lançados.${falta.length ? ` ${falta.join(' e ')}: a planilha ainda só tem o investimento — entra aqui quando os negócios forem lançados.` : ''}`, itens: ret.map(x => ({ rotulo: NOME[x.pt] || x.pt,
           valor: `${String(Math.round(x.conv * 10) / 10).replace('.', ',')} negócio${x.conv === 1 ? '' : 's'}`, nota: `comissão ${R$(x.com)} · investido ${R$(x.inv)} · ${x.inv ? (x.com / x.inv).toFixed(1).replace('.', ',') + '× o investido' : ''}`,
           cor: !x.conv && x.inv >= 9000 ? 'vermelho' : x.com >= x.inv ? 'verde' : '' })) });
         for (const x of ret.filter(x => !x.conv && x.inv >= 9000)) sug.push({ chave: `mkt_sem_retorno|${x.pt}|${mRes[mRes.length - 1]}`, gravidade: 2,
@@ -396,7 +454,7 @@ exports.handler = async (event) => {
       }
     }
     const MID = (INT.midia || []).filter(x => x.mes === mP && x.gasto > 0);
-    if (MID.length) blocos.push({ titulo: `Mídia paga (Meta / Google) — ${nomeMes(mP)}`, itens: MID.map(x => ({ rotulo: x.plataforma, valor: R$(x.gasto),
+    if (MID.length) blocos.push({ titulo: `Mídia paga (Meta / Google) — ${nomeMes(mP)}`, periodo: true, itens: MID.map(x => ({ rotulo: x.plataforma, valor: R$(x.gasto),
       nota: `${x.cliques} cliques · ${Math.round(x.leads)} leads na plataforma${x.leads ? ' · ' + R$(x.gasto / x.leads) + ' por lead' : ''}` })) });
     return { blocos, sug };
   }
@@ -412,8 +470,8 @@ exports.handler = async (event) => {
     if (INT) {
       const aA = atend('Equipe Locação', mA, 'locacao'), n = negs('Equipe Locação', mA, 'locacao'), aP = atend('Equipe Locação', mP, 'locacao'), nP = negs('Equipe Locação', mP, 'locacao');
       const lead3 = media3(m => atend('Equipe Locação', m, 'locacao').leads), vis3 = media3(m => atend('Equipe Locação', m, 'locacao').visitas);
-      if (!PR) itens.unshift({ rotulo: 'Leads de locação', valor: String(aA.leads), ant: String(aP.leads), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}` },
-        { rotulo: 'Atendimentos com visita', valor: String(aA.visitas), ant: String(aP.visitas), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}` },
+      if (!PR) itens.unshift({ rotulo: 'Leads de locação', valor: String(aA.leads), ant: String(aP.leads), var: varx(aA.leads, lead3), ritmo: `ritmo ${Math.round(aA.leads / fracMes)} · média 3 meses ${Math.round(lead3)}` },
+        { rotulo: 'Atendimentos com visita', valor: String(aA.visitas), ant: String(aP.visitas), var: varx(aA.visitas, vis3), ritmo: `ritmo ${Math.round(aA.visitas / fracMes)} · média 3 meses ${Math.round(vis3)}` },
         { rotulo: 'Propostas / fechamentos', valor: `${aA.propostas} / ${n.n}`, ant: `${aP.propostas} / ${nP.n}` });
       if (hoje.getUTCDate() >= 8 && lead3 && aA.leads / fracMes < lead3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_leads|${mA}`, gravidade: 2, titulo: `Leads de locação ${pct((aA.leads / fracMes / lead3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.leads} até hoje (ritmo ${Math.round(aA.leads / fracMes)}) × média ${Math.round(lead3)}/mês.`, dados: { valor: aA.leads / fracMes, meta: lead3, pior: 'menor' } });
       if (hoje.getUTCDate() >= 8 && vis3 && aA.visitas / fracMes < vis3 * (1 - QUEDA / 100)) sug.push({ chave: `loc_visitas|${mA}`, gravidade: 2, titulo: `Visitas de locação ${pct((aA.visitas / fracMes / vis3 - 1) * 100)} contra a média de 3 meses`, detalhe: `${aA.visitas} até hoje × média ${Math.round(vis3)}/mês.`, dados: { valor: aA.visitas / fracMes, meta: vis3, pior: 'menor' } });
@@ -492,7 +550,7 @@ exports.handler = async (event) => {
       { rotulo: `Sem primeira resposta em ${h1} h`, valor: String(semResp.length), cor: semResp.length ? 'vermelho' : 'verde' },
       { rotulo: `Sem responsabilidade definida em ${h2} h`, valor: String(semResponsab.length), cor: semResponsab.length ? 'amarelo' : 'verde' },
       { rotulo: `Abertos há mais de ${lim} dias`, valor: String(velhos.length), cor: velhos.length ? 'amarelo' : 'verde' },
-      { rotulo: 'Custo de manutenção', valor: R$(custoA), ant: R$(custo(mP)), ritmo: `ritmo ${R$(custoA / fracMes)} · média 3 meses ${R$(custo3)}`, cor: !cedo && custo3 && custoA / fracMes > custo3 * (1 + QUEDA / 100) ? 'vermelho' : '' },
+      { rotulo: 'Custo de manutenção', valor: R$(custoA), ant: R$(custo(mP)), var: varx(custoA, custo3, { maiorPior: true }), ritmo: `ritmo ${R$(custoA / fracMes)} · média 3 meses ${R$(custo3)}`, cor: !cedo && custo3 && custoA / fracMes > custo3 * (1 + QUEDA / 100) ? 'vermelho' : '' },
     ] }, { titulo: 'Entrega de chaves', itens: [
       { rotulo: 'Em andamento', valor: String(chaves.filter(p => !p.data_devolucao && !p.data_debitos).length) },
       { rotulo: 'Com etapa atrasada', valor: String(atrasChaves.length), cor: atrasChaves.length ? 'vermelho' : 'verde' },
