@@ -21,7 +21,8 @@ exports.handler = async (event) => {
           enviado_por: quem, enviado_em: new Date().toISOString(), ultimo_erro: null }) });
       if (!r.ok) return resp(500, { ok: false, erro: 'não gravou (' + r.status + ')' });
       let n = null, erroSync = null;
-      try { n = await D.sincronizar(rest, { ...ctx, tenantId: t.tenantId }, { dias: 14 }); } catch (e) { erroSync = e.message; }
+      try { n = await D.sincronizar(rest, { ...ctx, tenantId: t.tenantId }, { dias: 14 }); }
+      catch (e) { erroSync = e.message; await rest('dje_config?id=eq.1', { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ ultimo_erro: String(e.message).slice(0, 300) }) }).catch(() => {}); }   // 09/12: o erro fica na tela
       return resp(200, { ok: true, empresa: t.tenantNome, comunicacoes: n, erroSync });
     }
     if (body.acao === 'sincronizar') {
