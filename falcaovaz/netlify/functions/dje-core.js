@@ -17,8 +17,9 @@ function restServico() {
 }
 
 async function token({ clientId, clientSecret }) {
-  const r = await fetch(SSO, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }) });
+  const r = await fetch(SSO, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(8000),
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }) })
+    .catch(e => { throw new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'o login do CNJ (SSO) não respondeu em 8 s' : 'não alcançou o login do CNJ: ' + e.message); });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw new Error(r.status === 401 || /invalid_client/.test(j.error || '') ? 'credencial recusada pelo CNJ (client ou secret errado)' : `login no CNJ falhou (${r.status}${j.error_description ? ': ' + j.error_description : ''})`);
   return j.access_token;

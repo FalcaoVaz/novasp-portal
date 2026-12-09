@@ -183,22 +183,27 @@
       <div style="color:#64748b;margin:6px 0 8px">Cole aqui o <b>client</b> e o <b>secret</b> gerados no site do Domicílio (Gerenciar credenciais API → Solicitações → Credencial acesso) e o <b>CPF</b> de uma pessoa cadastrada como usuária da NovaSP no Domicílio. Ficam guardados cifrados; ninguém consegue ver de novo pelo portal. As intimações aparecem no Sistema Jurídico → <b>Intimações</b>.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <input id="dje-client" ${inp} placeholder="client (client_id)">
-        <input id="dje-secret" type="password" ${inp} placeholder="secret">
+        <input id="dje-secret" type="password" class="fc" autocomplete="new-password" style="max-width:260px" placeholder="secret">
         <input id="dje-cpf" ${inp} inputmode="numeric" placeholder="CPF (só números)" style="max-width:170px">
-        <button class="btn btn-p bsm" onclick="NfLoc.djeSalvar(this)">${d && d.configurado ? 'Trocar credencial' : 'Ligar'}</button></div>
+        <button type="button" class="btn btn-p bsm" onclick="NfLoc.djeSalvar(this)">${d && d.configurado ? 'Trocar credencial' : 'Ligar'}</button></div>
+      <div id="dje-msg" style="margin-top:8px;font-weight:600"></div>
     </div></div>`;
   }
   async function djeSalvar(btn) {
+    // 09/12/2026: o resultado fica escrito embaixo do botão (o aviso flutuante some em 3 s e o Nogueira achou que "não acontecia nada")
+    const msg = (t, cor) => { const m = document.getElementById('dje-msg'); if (m) { m.style.color = cor || '#334155'; m.textContent = t; } };
     const v = id => (document.getElementById(id)?.value || '').trim();
     const body = { acao: 'credencial', clientId: v('dje-client'), clientSecret: v('dje-secret'), cpf: v('dje-cpf') };
-    if (!body.clientId || !body.clientSecret || body.cpf.replace(/\D/g, '').length !== 11) { toast('Preencha client, secret e CPF (11 números).', 'err'); return; }
-    btn.disabled = true; btn.textContent = 'Conferindo no CNJ…';
+    const falta = [!body.clientId && 'o client', !body.clientSecret && 'o secret', body.cpf.replace(/\D/g, '').length !== 11 && 'o CPF com 11 números (de UMA pessoa só)'].filter(Boolean);
+    if (falta.length) { msg('Falta preencher ' + falta.join(', ') + '.', '#b91c1c'); toast('Falta preencher ' + falta.join(', ') + '.', 'err'); return; }
+    btn.disabled = true; btn.textContent = 'Conferindo no CNJ…'; msg('Conferindo a credencial no CNJ… (pode levar até 30 segundos)', '#b45309');
     try {
       const j = await post('dje', body);
       ['dje-client', 'dje-secret', 'dje-cpf'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
-      toast(`Domicílio ligado${j.empresa ? ' (' + j.empresa + ')' : ''}. ${j.erroSync ? 'A primeira busca falhou: ' + j.erroSync : (j.comunicacoes ?? 0) + ' comunicação(ões) nos últimos 14 dias.'}`, j.erroSync ? 'err' : 'ok');
-      S.dje = await rpc('dje_status'); render();
-    } catch (e) { toast('Não ligou: ' + e.message, 'err'); btn.disabled = false; btn.textContent = 'Ligar'; }
+      const t = `Domicílio ligado${j.empresa ? ' (' + j.empresa + ')' : ''}. ${j.erroSync ? 'A primeira busca falhou: ' + j.erroSync : (j.comunicacoes ?? 0) + ' comunicação(ões) nos últimos 14 dias.'}`;
+      toast(t, j.erroSync ? 'err' : 'ok');
+      S.dje = await rpc('dje_status'); render(); msg(t, j.erroSync ? '#b91c1c' : '#047857');
+    } catch (e) { msg('Não ligou: ' + e.message, '#b91c1c'); toast('Não ligou: ' + e.message, 'err'); btn.disabled = false; btn.textContent = 'Ligar'; }
   }
   let _forge = null;
   function carregarForge() {
