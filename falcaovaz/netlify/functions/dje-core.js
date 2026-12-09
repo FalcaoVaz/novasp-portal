@@ -32,8 +32,10 @@ async function chamar(ctx, metodo, caminho, { tenant = true } = {}) {
       ...(tenant ? { tenantId: ctx.tenantId } : {}), ...(metodo === 'PUT' ? { 'Content-Type': 'application/json' } : {}) }, body: metodo === 'PUT' ? '{}' : undefined });
     const txt = await r.text(); let json = null; try { json = JSON.parse(txt); } catch (e) { /* */ }
     if (!r.ok) {
-      const msg = json && (json.message || json.mensagem || json.erro || (Array.isArray(json.errors) && json.errors.map(e => e.message || e).join('; ')));
-      throw new Error(`CNJ respondeu ${r.status}${msg ? ': ' + String(msg).slice(0, 200) : ''}`);
+      // 400 do CNJ = {mensagem, erros:[{campo: texto}]} — os detalhes estão em "erros" (09/12/2026)
+      const det = json && Array.isArray(json.erros) ? json.erros.map(e => e && typeof e === 'object' ? Object.entries(e).map(([k, v]) => k + ': ' + v).join(', ') : String(e)).join('; ') : '';
+      const msg = json && [json.message || json.mensagem || json.erro || (Array.isArray(json.errors) && json.errors.map(e => e.message || e).join('; ')), det].filter(Boolean).join(' — ');
+      throw new Error(`CNJ respondeu ${r.status}${msg ? ': ' + String(msg).slice(0, 280) : ''}`);
     }
     return json;
   } catch (e) { throw new Error(e.name === 'AbortError' ? 'o CNJ demorou demais para responder' : e.message); }
@@ -81,7 +83,7 @@ async function gravar(rest, lista) {
   return lista.length;
 }
 
-const isoDia = d => d.toISOString().slice(0, 19);
+const isoDia = d => d.toISOString();   // ISO 8601 completo, com milissegundos e fuso (Z): sem o fuso o CNJ devolvia 400 (09/12/2026)
 async function listar(ctx, params) {
   const out = [];
   for (let page = 0; page < 20; page++) {
