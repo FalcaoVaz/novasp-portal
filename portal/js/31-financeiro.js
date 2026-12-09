@@ -372,7 +372,9 @@
 
   // ── RELATÓRIOS (fase 2, 29/11/2026) ────────────────────────────
   // Tudo lido das tabelas fin_* (cópia do Imoview). Sinal do repasse no Imoview: saldo NEGATIVO = valor que o proprietário recebe.
-  const RELS = [['receber', 'A receber'], ['recebido', 'Recebido'], ['repasses', 'Repasses'], ['receita', 'Receita (taxas)'], ['reajustes', 'Reajustes'], ['vigencia', 'Fim de contrato'], ['seguros', 'Seguros e garantias']];
+  const RELS = [['receber', 'A receber'], ['recebido', 'Recebido'], ['repasses', 'Repasses'], ['confrep', 'Conferência do repasse'], ['receita', 'Receita (taxas)'], ['reajustes', 'Reajustes'], ['vigencia', 'Fim de contrato'], ['seguros', 'Seguros e garantias']];
+  // locadores da família que não pagam taxa de administração (mesma lista do financeiro-sync-background.js, Rodrigo 30/11/2026)
+  const FAMILIA_SEM_TAXA = new Set([455652, 461386, 451422, 450664, 469501]);
   const PL_TAXAS = { 4: 'Taxa de administração', 5: 'Taxa de intermediação', 6: 'Adm. sobre multa', 7: 'Adm. sobre juros' };
   const _r = { tipo: 'receber', mes: hojeS().slice(0, 7), saida: null };
   let _ctrFull = null;
@@ -429,6 +431,58 @@
         rows: linhas.map(l => [l.venc, l.prop, l.ct, l.ct, l.valor, l.sit]),
         nota: 'Repasses pagos no mês e os que vencem no mês (inclui os atrasados cujo locatário já pagou). Valor negativo = o proprietário deve à imobiliária no mês.' };
     },
+    // 09/12/2026 — o "relatório de pagamento eletrônico" do Guess: antes da remessa, um proprietário por linha com aluguel, taxa de
+    // administração, créditos, débitos e repasse, e o que conferir (sem taxa, taxa fora do contrato, parte ≠ participação, sem TED…).
+    async confrep(m) {
+      const fim = mesFim(m), C = await contratosFull();
+      const L = await todos('fin_movimentos', `?select=codigo,contrato,vencimento,pagamento,detalhes,quitacoes,repasses&vencimento=gte.${mesAdd(m, -2)}-01&vencimento=lte.${fim}${LOC}`);
+      const linhas = [], LOC_ALUG = 136, BOL_ALUG = 117;
+      L.forEach(x => {
+        const reps = (x.repasses || []).filter(r => {
+          if (Math.abs(r.saldo || 0) < 0.01 && !(r.detalhes || []).length) return false;
+          return r.pagamento ? r.pagamento.slice(0, 7) === m : (r.vencimento || '').slice(0, 7) === m || (m === hojeS().slice(0, 7) && pagoEm(x) && (r.vencimento || '') < m + '-01');
+        });
+        if (!reps.length) return;
+        const c = C.get(x.contrato), ativo = !!c, locs = (c || {}).locadores || [], alug = soma((x.detalhes || []).filter(d => d.plano === BOL_ALUG), d => d.valor);
+        const pctC = ativo && c.tipo_taxa_adm === '%' ? +c.taxa_adm || 0 : null;
+        reps.forEach(r => {
+          const det = r.detalhes || [], l = locs.find(o => +o.codigo === +r.cliente), nm = ds => [...new Set(ds.map(d => d.nome))].join(', ');
+          const aluguel = -soma(det.filter(d => d.plano === LOC_ALUG), d => d.valor), desc = soma(det.filter(d => d.plano === 153), d => d.valor);
+          const taxa = soma(det.filter(d => d.plano === 4), d => d.valor), outrasTx = det.filter(d => PL_TAXAS[d.plano] && d.plano !== 4);
+          const outros = det.filter(d => d.plano !== LOC_ALUG && d.plano !== 4 && d.plano !== 153);
+          const cred = -soma(outros.filter(d => d.valor < 0), d => d.valor), deb = soma(outros.filter(d => d.valor > 0), d => d.valor), valor = -(r.saldo || 0);
+          const base = aluguel - desc;   // a taxa incide sobre o aluguel já com o desconto (bonificação)
+          const k = r.pagamento ? 'pago' : !pagoEm(x) ? 'aguard' : r.bloqueado ? 'bloq' : 'apagar';
+          const ver = [], info = [];   // ver = alerta (linha amarela); info = só anotação
+          if (!ativo) info.push('contrato fora da carteira ativa (sem conferência de proprietários e %)');
+          else if (!l) (aluguel > 0.01 ? ver : info).push(aluguel > 0.01 ? 'recebe aluguel mas não é proprietário no contrato' : 'não é proprietário (' + (nm(det) || 'sem lançamentos') + ')');
+          const difTx = b => Math.abs(taxa - b * pctC / 100) > 0.02 + b * 0.002;   // o Imoview às vezes cobra sobre o aluguel cheio, às vezes sobre o aluguel com desconto
+          if (base > 0.01 && taxa < 0.01 && !FAMILIA_SEM_TAXA.has(+r.cliente)) ver.push('sem taxa de administração');
+          else if (base > 0.01 && pctC && difTx(base) && difTx(aluguel)) ver.push(`taxa de adm. ${(taxa / base * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% (contrato ${pctC.toLocaleString('pt-BR')}%)`);
+          if (l && alug > 0.01 && Math.abs(aluguel - alug * (l.percentual || 0) / 100) > 0.05 + alug * 0.002) ver.push(`parte do aluguel ${R$(aluguel)} ≠ participação ${(l.percentual || 0).toLocaleString('pt-BR')}%`);
+          const interm = det.some(d => d.plano === 5);
+          if (valor < -0.01) ver.push('repasse negativo (proprietário deve)'); else if (valor < 0.01 && aluguel > 0.01) (interm || desc >= aluguel - 0.01 ? info : ver).push(interm ? 'repasse zerado pela intermediação (1º aluguel)' : desc >= aluguel - 0.01 ? 'repasse zerado pelo desconto (carência)' : 'repasse zerado');
+          if (k === 'bloq') ver.push('bloqueado com o locatário pago');
+          if (outrasTx.length) info.push(nm(outrasTx) + ' ' + R$(soma(outrasTx, d => d.valor)) + ' (nos débitos)');
+          if (desc > 0.01) info.push('desconto ' + R$(desc));
+          const imob = l && /imobili/i.test(l.forma_repasse);
+          linhas.push({ prop: r.nome, ct: x.contrato, pagoLoc: pagoEm(x), venc: r.vencimento, alug, part: l ? (l.percentual || 0).toLocaleString('pt-BR') + '%' : ativo ? 'não é proprietário' : '—', taxa, cred, deb, valor,
+            sit: { pago: 'Pago ' + br(r.pagamento), aguard: 'Aguardando o locatário', bloq: 'Bloqueado', apagar: imob ? 'A pagar — fica na imobiliária (sem TED)' : 'A pagar' }[k], ver: ver.concat(info).join(' · '), _a: ver.length > 0, _k: k });
+        });
+        // proprietário com participação no contrato que não aparece em nenhum repasse do boleto
+        if (ativo && pagoEm(x)) locs.filter(l => (l.percentual || 0) > 0 && !(x.repasses || []).some(r => +r.cliente === +l.codigo)).forEach(l =>
+          linhas.push({ prop: l.nome, ct: x.contrato, pagoLoc: pagoEm(x), venc: null, alug, part: (l.percentual || 0).toLocaleString('pt-BR') + '%', taxa: 0, cred: 0, deb: 0, valor: 0, sit: '—', ver: 'proprietário do contrato sem repasse neste boleto', _a: true, _k: 'falta' }));
+      });
+      const ordem = { apagar: 0, bloq: 1, falta: 2, aguard: 3, pago: 4 };
+      linhas.sort((a, b) => (b._a - a._a) || ordem[a._k] - ordem[b._k] || String(a.prop).localeCompare(String(b.prop), 'pt-BR'));
+      const g = k => linhas.filter(l => l._k === k), alerta = linhas.filter(l => l._a), semTaxa = linhas.filter(l => /sem taxa/.test(l.ver));
+      return { resumo: [['Para a remessa (a pagar)', R$(soma(g('apagar'), l => l.valor)), g('apagar').length + ' repasses · locatário já pagou'], ['Para conferir', alerta.length, 'linhas com alerta (em amarelo, no topo)'],
+          ['Sem taxa de administração', semTaxa.length, 'fora os proprietários da família'], ['Já pagos no mês', R$(soma(g('pago'), l => l.valor)), g('pago').length + ' repasses']],
+        cols: [['Proprietário', 'T'], ['Contrato', 'C'], ['Locatário pagou', 'D'], ['Repasse em', 'D'], ['Aluguel do boleto', 'R'], ['Participação', 'T'], ['Taxa de adm.', 'R'], ['Créditos', 'R'], ['Débitos', 'R'], ['Repasse', 'R'], ['Situação', 'T'], ['Conferir', 'T']],
+        rows: linhas.map(l => [l.prop, l.ct, l.pagoLoc, l.venc, l.alug, l.part, l.taxa, l.cred, l.deb, l.valor, l.sit, l.ver]),
+        cores: linhas.map(l => l._a ? '#fef9c3' : ''),
+        nota: 'Como o relatório de pagamento eletrônico do Guess: um proprietário por linha. Taxa de adm. conferida contra o % do contrato, sobre o aluguel já com o desconto; parte do aluguel contra a participação. Créditos = outros valores que o proprietário recebe (condomínio, IPTU, multa); débitos = descontados dele (intermediação, taxa sobre multa, etc.). Os dados bancários do favorecido ficam no Imoview (não vêm para o portal).' };
+    },
     async receita(m) {
       const ini = m + '-01', fim = mesFim(m);
       const [pagos, prev] = await Promise.all([
@@ -481,7 +535,7 @@
     const el = document.getElementById('fin-relatorios-root'); if (!el) return;
     el.innerHTML = '<div style="padding:20px;color:#94a3b8">Carregando…</div>';
     try { await carregar(); } catch (e) { el.innerHTML = `<div style="padding:20px;color:#b91c1c">Erro: ${esc(e.message)}</div>`; return; }
-    el.innerHTML = cab('Relatórios', 'Recebimentos, repasses, receita, reajustes e vencimentos do mês — direto do Imoview, com planilha') +
+    el.innerHTML = cab('Relatórios', 'Recebimentos, repasses (com a conferência antes da remessa), receita, reajustes e vencimentos do mês — direto do Imoview, com planilha') +
       `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px" id="fin-rel-tipos"></div>
        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
          <button class="btn btn-o bsm" onclick="Financeiro.relMes(-1)">◀</button><input type="month" class="fc" id="fin-rel-mes" style="max-width:170px;padding:6px 8px" value="${_r.mes}" onchange="Financeiro.relMes(0,this.value)">
@@ -502,7 +556,7 @@
       const mostra = s.rows.slice(0, 500);
       corpo.innerHTML = `<div class="sg">${s.resumo.map(([lb, v, sub], i) => `<div class="sc"><div class="sa" style="background:${['#1d4ed8', '#16a34a', '#b45309', '#64748b'][i] || '#64748b'}"></div><div class="sl">${esc(lb)}</div><div class="sv">${esc(v)}</div>${sub ? `<div style="font-size:12px;color:#64748b">${esc(sub)}</div>` : ''}</div>`).join('')}</div>
         <div class="tw tbl" style="margin-top:12px"><table><thead><tr>${s.cols.map(([n, ty]) => `<th${ty === 'R' ? ' style="text-align:right"' : ''}>${esc(n)}</th>`).join('')}</tr></thead><tbody>
-        ${mostra.length ? mostra.map(r => '<tr>' + r.map((v, i) => `<td style="font-size:13px${s.cols[i][1] === 'R' ? ';text-align:right' : ''}">${celHtml(s.cols[i][1], v)}</td>`).join('') + '</tr>').join('')
+        ${mostra.length ? mostra.map((r, ri) => `<tr${s.cores && s.cores[ri] ? ` style="background:${s.cores[ri]}"` : ''}>` + r.map((v, i) => `<td style="font-size:13px${s.cols[i][1] === 'R' ? ';text-align:right' : ''}">${celHtml(s.cols[i][1], v)}</td>`).join('') + '</tr>').join('')
           : `<tr><td colspan="${s.cols.length}"><div class="empty"><div class="ei">📭</div><p>Nada em ${esc(nomeMes(_r.mes))}.</p></div></td></tr>`}</tbody></table></div>
         ${s.rows.length > mostra.length ? `<div style="font-size:12px;color:#64748b;margin-top:6px">Mostrando 500 de ${s.rows.length}. A planilha traz todas.</div>` : ''}
         ${s.nota ? `<div style="font-size:12px;color:#64748b;margin-top:8px">${esc(s.nota)}</div>` : ''}`;
