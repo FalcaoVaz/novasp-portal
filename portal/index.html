@@ -1119,7 +1119,7 @@
       <div class="page" id="p-liderados">
         <div class="ph">
           <div><h1 class="pt">Meus Liderados</h1><div class="pst">Cadastre e gerencie sua equipe direta</div></div>
-          <button class="btn btn-p" onclick="abrirAddLiderado()">+ Adicionar Liderado</button>
+          <button class="btn btn-p" onclick="Gestao27.equipe()">👥 Montar minha equipe</button>
         </div>
         <div class="card"><div class="cb" id="liderados-lista">Carregando...</div></div>
       </div>
@@ -1154,9 +1154,16 @@
       <!-- AVALIAÇÕES -->
       <div class="page" id="p-avaliacoes">
         <div class="ph">
-          <div><h1 class="pt">Avaliações Trimestrais</h1><div class="pst">Feedback estruturado por colaborador — escolha o período no seletor</div></div>
+          <div><h1 class="pt">Avaliações Trimestrais</h1><div class="pst">Uma por pessoa a cada trimestre: curta, conversa registrada ou completa</div></div>
+          <button class="btn btn-o" onclick="Gestao27.equipe()">👥 Montar equipe</button>
         </div>
         <div class="card"><div class="cb" id="avaliacoes-lista">Carregando...</div></div>
+      </div>
+
+      <!-- PENDÊNCIAS DAS AVALIAÇÕES (admin, 11/12/2026) — js/35-gestao-2027.js -->
+      <div class="page" id="p-aval-pendencias">
+        <div class="ph"><div><h1 class="pt">Pendências das avaliações</h1><div class="pst">Quem falta avaliar no trimestre, por líder — para cobrar na reunião quinzenal</div></div></div>
+        <div id="aval-pend-root">Carregando...</div>
       </div>
 
       <!-- METAS / TAREFAS BÔNUS -->
@@ -1940,7 +1947,7 @@
 <script src="js/08-pauta.js?v=20261202p"></script>
 <script src="js/09-horarios.js?v=20260911d"></script>
 <script src="js/10-modais.js?v=20260911d"></script>
-<script src="js/11-gestao.js?v=20260911d"></script>
+<script src="js/11-gestao.js?v=20261211a"></script>
 <script src="js/12-regras.js?v=20261104a"></script>
 <script src="js/13-avisos.js?v=20260911d"></script>
 <script src="js/14-atividades-semanais.js?v=20260911d"></script>
@@ -1964,6 +1971,7 @@
 <script src="js/31-financeiro.js?v=20261209a"></script>
 <script src="js/32-pauta-auto.js?v=20261208b"></script>
 <script src="js/34-nf-locadores.js?v=20261209a"></script>
+<script src="js/35-gestao-2027.js?v=20261211a"></script>
 <script src="js/25-bussola.js?v=20261110a"></script>
 <script src="js/24-recrutamento.js?v=20261204a"></script>
 </body>

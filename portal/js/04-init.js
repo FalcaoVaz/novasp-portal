@@ -281,6 +281,7 @@ function goTo(pg){
   if(pg==='processos-bpmn') carregarProcessosBpmn?.();
   if(pg==='organograma') carregarOrganograma?.();
   if(pg==='avaliacoes')  carregarAvaliacoes?.();
+  if(pg==='aval-pendencias') window.Gestao27?.pendencias();   // 11/12/2026
   if(pg==='aval-imoveis') carregarAvalImoveis?.();
   if(pg==='metas')       carregarMetasBonus?.();
   if(pg==='bonus')       carregarBonus?.();

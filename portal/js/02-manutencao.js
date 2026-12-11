@@ -379,6 +379,8 @@ const LIDERES_GESTAO = [
   'Vivian','Nogueira','João Marcos',
   // Marketing
   'Thais','Anderson',
+  // Assistentes de vendas — Camille lidera as assistentes (11/12/2026: equipes no portal até jan/2027)
+  'Camille',
   // Juridico
   'Fernanda','Edna','Janaina',
   // Consultor externo (processos e metas com os lideres) — jul/2026
@@ -489,6 +491,7 @@ const MENUS={
     {ic:'users',     lb:'Meus Liderados',   pg:'liderados'},
     {ic:'building',  lb:'Organograma',      pg:'organograma'},
     {ic:'clipboard', lb:'Avaliações',       pg:'avaliacoes'},
+    {ic:'clipboardList', lb:'Pendências das avaliações', pg:'aval-pendencias', soAdmin:true},   // 11/12/2026: cobrança na reunião quinzenal
     {ic:'target',    lb:'Tarefas / Bônus',  pg:'metas'},
     {ic:'dollar',    lb:'Apurar Bônus',     pg:'bonus'},
     {ic:'star',      lb:'Avaliar Líder',    pg:'av-lider'},
@@ -907,7 +910,7 @@ const TITLES={
   recrutamento:'Recrutamento — Funil de Corretores',
   'acervo-nido':'Acervo Nido — vendas e locação até 2026 (só leitura)',
   'acervo-guess':'Acervo Guess — locação (só leitura)',
-  liderados:'Meus Liderados',organograma:'Organograma',avaliacoes:'Avaliações Trimestrais',
+  liderados:'Meus Liderados',organograma:'Organograma',avaliacoes:'Avaliações Trimestrais','aval-pendencias':'Pendências das avaliações',
   'processos-bpmn':'Processos (BPMN)',
   metas:'Tarefas e Pontuação de Bônus',bonus:'Apuração de Bônus',
   'av-lider':'Avaliação do Líder'

@@ -99,6 +99,7 @@ function _linhaLiderado(l){
     <td style="padding:10px;font-size:13px">${c.dept||'—'}<div style="font-size:11px;color:#94a3b8">${c.email||'<span style="color:#dc2626">sem e-mail</span>'}</div></td>
     <td style="padding:10px;font-size:13px;color:#94a3b8">${l.data_inicio?new Date(l.data_inicio+'T12:00:00').toLocaleDateString('pt-BR'):'—'}</td>
     <td style="padding:10px;text-align:right;white-space:nowrap">
+      <button class="btn btn-o bxs" onclick="Gestao27.metas('${c.id}','${(c.nome||'').replace(/['"\\]/g,'')}')">🎯 Metas</button>
       <button class="btn btn-o bxs" onclick="abrirEditarColab('${c.id}')">Editar</button>
       <button class="btn btn-o bxs" style="color:var(--danger)" onclick="removerLiderado(${l.id},'${(c.nome||'').replace(/'/g,'')}')">Remover</button>
     </td>
@@ -129,7 +130,7 @@ async function carregarLiderados(){
     const lista = await db.get('gestao_liderados', q);
     _gestaoLiderados = lista || [];
     if(!_gestaoLiderados.length){
-      el.innerHTML = `<div class="empty"><div class="ei">👥</div><p>Nenhum liderado cadastrado.</p><p style="font-size:12px;color:#94a3b8;margin-top:8px">Clique em "+ Adicionar Liderado" para começar.</p></div>`;
+      el.innerHTML = `<div class="empty"><div class="ei">👥</div><p>Nenhum liderado cadastrado.</p><p style="margin-top:12px"><button class="btn btn-p" onclick="Gestao27.equipe()">👥 Montar minha equipe</button></p></div>`;
       return;
     }
     // Líder comum: vê só a própria equipe, em uma tabela simples.

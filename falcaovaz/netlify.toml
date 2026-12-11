@@ -26,6 +26,10 @@
 [functions."prazos-vendas"]
   schedule = "0 12 * * *"
 
+# Avaliações trimestrais (11/12/2026): lembrete aos líderes 15 dias antes do fim do trimestre e na véspera — 9h de SP (a partir de 2027-Q1)
+[functions."avaliacoes-lembrete"]
+  schedule = "5 12 * * *"
+
 # Cobrança: inadimplentes do Imoview a cada 30 min (25/11/2026)
 [functions."inadimplencia-sync"]
   schedule = "*/30 * * * *"
