@@ -491,7 +491,8 @@ const MENUS={
     {ic:'users',     lb:'Meus Liderados',   pg:'liderados'},
     {ic:'building',  lb:'Organograma',      pg:'organograma'},
     {ic:'clipboard', lb:'Avaliações',       pg:'avaliacoes'},
-    {ic:'clipboardList', lb:'Pendências das avaliações', pg:'aval-pendencias', soAdmin:true},   // 11/12/2026: cobrança na reunião quinzenal
+    {ic:'clipboardList', lb:'Pendências das avaliações', pg:'aval-pendencias', soAdmin:true},
+    {ic:'target',    lb:'🎯 Metas 2027',     pg:'metas-2027'},   // 12/12/2026: cada líder vê a sua parte; diretoria vê tudo (função metas-2027)   // 11/12/2026: cobrança na reunião quinzenal
     {ic:'target',    lb:'Tarefas / Bônus',  pg:'metas'},
     {ic:'dollar',    lb:'Apurar Bônus',     pg:'bonus'},
     {ic:'star',      lb:'Avaliar Líder',    pg:'av-lider'},
@@ -910,7 +911,7 @@ const TITLES={
   recrutamento:'Recrutamento — Funil de Corretores',
   'acervo-nido':'Acervo Nido — vendas e locação até 2026 (só leitura)',
   'acervo-guess':'Acervo Guess — locação (só leitura)',
-  liderados:'Meus Liderados',organograma:'Organograma',avaliacoes:'Avaliações Trimestrais','aval-pendencias':'Pendências das avaliações',
+  liderados:'Meus Liderados',organograma:'Organograma',avaliacoes:'Avaliações Trimestrais','aval-pendencias':'Pendências das avaliações','metas-2027':'Metas 2027',
   'processos-bpmn':'Processos (BPMN)',
   metas:'Tarefas e Pontuação de Bônus',bonus:'Apuração de Bônus',
   'av-lider':'Avaliação do Líder'
